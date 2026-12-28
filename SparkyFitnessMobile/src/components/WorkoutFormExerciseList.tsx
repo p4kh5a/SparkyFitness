@@ -131,6 +131,7 @@ interface WorkoutFormExerciseListProps {
   machines?: readonly GymMachineResponse[];
   /** `machines` was read after the form opened (see the card). */
   machinesConfirmed?: boolean;
+  showGarminRest?: boolean;
   /**
    * Enables the per-exercise inline calories field (workout edit). Absent for
    * the create and preset forms, which have no stored calories to override.
@@ -239,6 +240,7 @@ const WorkoutFormExerciseList = forwardRef<
     setExerciseProgression,
     machines,
     machinesConfirmed,
+    showGarminRest = false,
     setExerciseCalories,
     setExerciseNotes,
     onReplaceExercise,
@@ -904,6 +906,53 @@ const WorkoutFormExerciseList = forwardRef<
             exiting={FadeOut.duration(150)}
             layout={LinearTransition.duration(300)}
           >
+            {showGarminRest &&
+              draftExercise &&
+              setExerciseProgression &&
+              !rendersCardioEffortForm(
+                cardExercise.exercise_snapshot,
+                cardExercise.sets.length
+              ) && (
+                <View className="flex-row flex-wrap items-center gap-2 px-3 py-2">
+                  <Text className="text-sm text-text-secondary">
+                    {t('garminRest.label', { defaultValue: 'Garmin rest' })}
+                  </Text>
+                  {(
+                    [
+                      [
+                        null,
+                        t('garminRest.default', {
+                          defaultValue: 'Use set rest times',
+                        }),
+                      ],
+                      [
+                        'manual',
+                        t('garminRest.manual', {
+                          defaultValue: 'Until LAP button',
+                        }),
+                      ],
+                      ['off', t('garminRest.off', { defaultValue: 'No rest' })],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <TouchableOpacity
+                      key={mode ?? 'default'}
+                      accessibilityRole="radio"
+                      accessibilityState={{
+                        selected:
+                          (draftExercise.garminRestMode ?? null) === mode,
+                      }}
+                      className={`rounded-lg border px-2 py-1 ${(draftExercise.garminRestMode ?? null) === mode ? 'border-accent-primary' : 'border-border-subtle'}`}
+                      onPress={() =>
+                        setExerciseProgression(clientId, {
+                          garminRestMode: mode,
+                        })
+                      }
+                    >
+                      <Text className="text-sm text-text-primary">{label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             {supersetBorder ? (
               // Grouped members carry a flat 3px left rail. Interior rails run
               // the full wrapper height, meeting the next member's rail at the

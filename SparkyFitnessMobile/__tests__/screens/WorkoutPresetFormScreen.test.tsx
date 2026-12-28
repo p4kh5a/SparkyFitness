@@ -71,6 +71,27 @@ describe('WorkoutPresetFormScreen — buildPresetEditPayload', () => {
     ).toEqual({});
   });
 
+  it('persists the Garmin LAP override while preserving the original numeric rest', () => {
+    const payload = buildPresetEditPayload({
+      state: {
+        ...baseDraft,
+        exercises: baseDraft.exercises.map((exercise) => ({
+          ...exercise,
+          garminRestMode: 'manual',
+        })),
+      },
+      initialPreset: basePreset,
+      initialDescription: basePreset.description ?? '',
+      exercisesModified: true,
+      weightUnit: 'kg',
+      distanceUnit: 'km',
+    });
+    expect(payload.exercises?.[0]).toMatchObject({
+      garmin_rest_mode: 'manual',
+      sets: [{ rest_time: 90 }],
+    });
+  });
+
   it('includes only name when name changed', () => {
     const state = { ...baseDraft, name: 'Push Day Reload' };
     const payload = buildPresetEditPayload({

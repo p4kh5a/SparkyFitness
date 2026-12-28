@@ -41,6 +41,7 @@ export const workoutPresetExercisesSchema = z.object({
   rep_step: z.number().int().nullable().optional(),
   // Manually added like ramp_increment. Gym machine this exercise is done on
   // (#3990); null = none. ON DELETE SET NULL.
+  garmin_rest_mode: z.enum(['manual', 'off']).nullable().optional(),
   machine_id: z.string().nullable().optional(),
 });
 
@@ -73,6 +74,7 @@ export const workoutPresetExercisesInitializerSchema = z.object({
   amrap_bonus_multiplier: z.number().optional().nullable(),
   rep_range_min: z.number().int().optional().nullable(),
   rep_step: z.number().int().optional().nullable(),
+  garmin_rest_mode: z.enum(['manual', 'off']).nullable().optional(),
   machine_id: z.string().optional().nullable(),
 });
 
@@ -105,6 +107,7 @@ export const workoutPresetExercisesMutatorSchema = z.object({
   amrap_bonus_multiplier: z.number().optional().nullable(),
   rep_range_min: z.number().int().optional().nullable(),
   rep_step: z.number().int().optional().nullable(),
+  garmin_rest_mode: z.enum(['manual', 'off']).nullable().optional(),
   machine_id: z.string().optional().nullable(),
 });
 

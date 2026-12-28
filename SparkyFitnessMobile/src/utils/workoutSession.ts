@@ -2379,6 +2379,7 @@ export function buildPresetExercisesPayload(
         // Always sent: an exercise added in the form starts without a machine
         // instead of the server carrying one over (#3990).
         machine_id: exercise.machineId ?? null,
+        garmin_rest_mode: exercise.garminRestMode ?? null,
         sets: exercise.sets.map((set, setIndex) => {
           const weight = parseSetWeight(set.weight, modality);
           const reps = parseInt(set.reps, 10);

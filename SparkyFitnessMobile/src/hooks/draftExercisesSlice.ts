@@ -41,6 +41,7 @@ export function generateClientId(): string {
 }
 
 export type ExerciseProgressionPatch = {
+  garminRestMode?: 'manual' | 'off' | null;
   progressionMode?:
     'rep_goal' | 'fixed' | 'step_load' | 'manual' | 'double_progression' | null;
   repGoal?: number | null;

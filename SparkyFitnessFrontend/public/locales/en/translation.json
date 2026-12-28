@@ -15389,5 +15389,11 @@
       "templateNotFound": "That repeating plan was not found.",
       "generic": "The meal planner could not be changed."
     }
+  },
+  "garminRest": {
+    "label": "Garmin rest",
+    "default": "Use set rest times",
+    "manual": "Until LAP button",
+    "off": "No rest"
   }
 }

@@ -15565,5 +15565,11 @@
     "stretchNow": "Stretch now · {{minutes}} min",
     "title": "For runners",
     "unavailable": "Connect to your server to add or start a routine."
+  },
+  "garminRest": {
+    "label": "Garmin rest",
+    "default": "Use set rest times",
+    "manual": "Until LAP button",
+    "off": "No rest"
   }
 }

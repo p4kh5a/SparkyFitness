@@ -152,6 +152,7 @@ interface SortableExerciseItemProps {
     rep_step?: number | null;
     superset_group?: number | null;
     machine_id?: string | null;
+    garmin_rest_mode?: 'manual' | 'off' | null;
     machine?: PresetExerciseMachine | null;
   };
   exerciseIndex: number;
@@ -193,6 +194,7 @@ interface SortableExerciseItemProps {
    * linked machine missing from it really was deleted.
    */
   machinesConfirmed?: boolean;
+  showGarminRest?: boolean;
 }
 
 /** A stored kg increment in the lifter's unit, trimmed for an input. */
@@ -260,6 +262,7 @@ export const SortableExerciseItem = ({
   simplified = false,
   machines,
   machinesConfirmed = false,
+  showGarminRest = false,
 }: SortableExerciseItemProps) => {
   const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -773,6 +776,31 @@ export const SortableExerciseItem = ({
           </Button>
         </div>
       </div>
+
+      {showGarminRest && isExpanded && !isCardio && onExerciseFieldChange && (
+        <label className="flex items-center gap-2 text-sm">
+          {t('garminRest.label', 'Garmin rest')}
+          <select
+            className="border rounded-md bg-background px-2 py-1"
+            value={ex.garmin_rest_mode ?? 'default'}
+            onChange={(event) =>
+              onExerciseFieldChange(
+                exerciseIndex,
+                'garmin_rest_mode',
+                event.target.value === 'default' ? null : event.target.value
+              )
+            }
+          >
+            <option value="default">
+              {t('garminRest.default', 'Use set rest times')}
+            </option>
+            <option value="manual">
+              {t('garminRest.manual', 'Until LAP button')}
+            </option>
+            <option value="off">{t('garminRest.off', 'No rest')}</option>
+          </select>
+        </label>
+      )}
 
       {/* Per-Exercise Progression, Superset & Notes Settings Bar. Only where
           the edits can be saved (the preset form); plan assignments have no

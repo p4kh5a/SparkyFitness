@@ -124,42 +124,55 @@ async function assertMachinesBelongToUser(
  * had before: the n-th occurrence of an exercise takes the n-th earlier link
  * of that exercise. null clears the link.
  */
-async function resolveUpdatedMachineIds(
+async function resolveUpdatedExerciseSettings(
   client: PoolClient,
   presetId: number | string,
   ownerId: string,
   exercises: readonly {
     exercise_id: string;
     machine_id?: string | null;
+    garmin_rest_mode?: 'manual' | 'off' | null;
   }[]
-): Promise<(string | null)[]> {
+) {
   const previous = await client.query<{
     exercise_id: string;
     machine_id: string | null;
+    garmin_rest_mode: 'manual' | 'off' | null;
   }>(
-    `SELECT exercise_id, machine_id
+    `SELECT exercise_id, machine_id, garmin_rest_mode
      FROM workout_preset_exercises
      WHERE workout_preset_id = $1
      ORDER BY sort_order ASC, id ASC`,
     [presetId]
   );
-  const earlier = new Map<string, (string | null)[]>();
+  const earlier = new Map<string, (typeof previous.rows)[number][]>();
   for (const row of previous.rows) {
     const key = String(row.exercise_id).toLowerCase();
     const list = earlier.get(key) ?? [];
-    list.push(row.machine_id ? String(row.machine_id) : null);
+    list.push(row);
     earlier.set(key, list);
   }
   const resolved = exercises.map((exercise) => {
     const key = String(exercise.exercise_id).toLowerCase();
-    const kept = earlier.get(key)?.shift() ?? null;
-    return exercise.machine_id === undefined ? kept : exercise.machine_id;
+    const kept = earlier.get(key)?.shift();
+    return {
+      machineId:
+        exercise.machine_id === undefined
+          ? (kept?.machine_id ?? null)
+          : exercise.machine_id,
+      garminRestMode:
+        exercise.garmin_rest_mode === undefined
+          ? (kept?.garmin_rest_mode ?? null)
+          : exercise.garmin_rest_mode,
+    };
   });
   await assertMachinesBelongToUser(
     client,
     ownerId,
     exercises.map((exercise, index) =>
-      exercise.machine_id === undefined ? null : resolved[index]
+      exercise.machine_id === undefined
+        ? null
+        : (resolved[index]?.machineId ?? null)
     )
   );
   return resolved;
@@ -225,9 +238,10 @@ async function createWorkoutPreset(
             amrap_bonus_multiplier,
             machine_id,
             rep_range_min,
-            rep_step
+            rep_step,
+            garmin_rest_mode
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id`,
           [
             newPreset.id,
             exercise.exercise_id,
@@ -247,6 +261,7 @@ async function createWorkoutPreset(
             exercise.machine_id ?? null,
             exercise.rep_range_min ?? null,
             exercise.rep_step ?? null,
+            exercise.garmin_rest_mode ?? null,
           ]
         );
         const newExerciseId = exerciseResult.rows[0].id;
@@ -336,6 +351,7 @@ async function getWorkoutPresetByName(
                wpe.amrap_bonus_multiplier,
                wpe.rep_range_min,
                wpe.rep_step,
+                wpe.garmin_rest_mode,
                -- Machine columns go through gym_machines' RLS, so a reader who
                -- can't see the machine (someone else's public preset) gets nulls.
                (SELECT gm.id FROM gym_machines gm WHERE gm.id = wpe.machine_id) AS machine_id,
@@ -418,6 +434,7 @@ async function getWorkoutPresets(userId: any, page = 1, limit = 10) {
                 wpe.amrap_bonus_multiplier,
                 wpe.rep_range_min,
                 wpe.rep_step,
+                wpe.garmin_rest_mode,
                 -- Machine columns go through gym_machines' RLS, so a reader who
                 -- can't see the machine (someone else's public preset) gets nulls.
                 (SELECT gm.id FROM gym_machines gm WHERE gm.id = wpe.machine_id) AS machine_id,
@@ -493,6 +510,7 @@ async function getWorkoutPresetById(
                 wpe.amrap_bonus_multiplier,
                 wpe.rep_range_min,
                 wpe.rep_step,
+                wpe.garmin_rest_mode,
                 -- Machine columns go through gym_machines' RLS, so a reader who
                 -- can't see the machine (someone else's public preset) gets nulls.
                 (SELECT gm.id FROM gym_machines gm WHERE gm.id = wpe.machine_id) AS machine_id,
@@ -571,7 +589,7 @@ async function updateWorkoutPreset(
       ]
     );
     if (result.rows.length > 0 && updateData.exercises !== undefined) {
-      const machineIds = await resolveUpdatedMachineIds(
+      const exerciseSettings = await resolveUpdatedExerciseSettings(
         client,
         presetId,
         userId,
@@ -604,9 +622,10 @@ async function updateWorkoutPreset(
               amrap_bonus_multiplier,
               machine_id,
               rep_range_min,
-              rep_step
+              rep_step,
+            garmin_rest_mode
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id`,
             [
               presetId,
               exercise.exercise_id,
@@ -623,9 +642,10 @@ async function updateWorkoutPreset(
               exercise.deload_percent ?? null,
               exercise.amrap_bonus_reps ?? null,
               exercise.amrap_bonus_multiplier ?? null,
-              machineIds[index] ?? null,
+              exerciseSettings[index]?.machineId ?? null,
               exercise.rep_range_min ?? null,
               exercise.rep_step ?? null,
+              exerciseSettings[index]?.garminRestMode ?? null,
             ]
           );
           const newExerciseId = exerciseResult.rows[0].id;
@@ -928,6 +948,7 @@ async function searchWorkoutPresets(
                wpe.amrap_bonus_multiplier,
                wpe.rep_range_min,
                wpe.rep_step,
+                wpe.garmin_rest_mode,
                -- Machine columns go through gym_machines' RLS, so a reader who
                -- can't see the machine (someone else's public preset) gets nulls.
                (SELECT gm.id FROM gym_machines gm WHERE gm.id = wpe.machine_id) AS machine_id,

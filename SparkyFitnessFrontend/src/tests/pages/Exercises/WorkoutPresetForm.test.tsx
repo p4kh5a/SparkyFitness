@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { GymMachineListResponse } from '@workspace/shared';
@@ -110,6 +116,34 @@ describe('WorkoutPresetForm machine list confirmation (#3990)', () => {
 
   afterEach(() => {
     queryClient.clear();
+  });
+
+  it('saves a Garmin LAP override without changing the existing rest time', async () => {
+    mockFetchGymMachines.mockResolvedValue([machine]);
+    const onSave = jest.fn();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WorkoutPresetForm
+          isOpen
+          onClose={jest.fn()}
+          onSave={onSave}
+          initialPreset={presetWithMachine}
+        />
+      </QueryClientProvider>
+    );
+    const mode = await screen.findByLabelText('Garmin rest');
+    fireEvent.change(mode, { target: { value: 'manual' } });
+    fireEvent.click(screen.getByText('Save Changes'));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        exercises: [
+          expect.objectContaining({
+            garmin_rest_mode: 'manual',
+            sets: [expect.objectContaining({ rest_time: null })],
+          }),
+        ],
+      })
+    );
   });
 
   it('keeps a linked machine when a read from before opening answers with an empty cache', async () => {

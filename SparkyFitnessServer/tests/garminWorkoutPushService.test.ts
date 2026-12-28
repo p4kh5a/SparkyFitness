@@ -478,6 +478,43 @@ describe('garmin strength push', () => {
     });
   });
 
+  it.each(['manual', 'off'] as const)(
+    'exports the saved %s override without altering numeric rest values',
+    async (mode) => {
+      vi.mocked(getWorkoutPresetById).mockResolvedValue({
+        ...preset,
+        exercises: preset.exercises.map((exercise) => ({
+          ...exercise,
+          garmin_rest_mode: mode,
+        })),
+      });
+      vi.mocked(garminConnectService.pushStrengthWorkout).mockResolvedValue({
+        workoutId: 9,
+        unmatched: [],
+      });
+      await pushPresetToGarmin('u', 12, '2026-12-05');
+      const workout = vi
+        .mocked(garminConnectService.pushStrengthWorkout)
+        .mock.calls.at(-1)?.[1];
+      expect(workout?.exercises[0]?.sets).toEqual([
+        {
+          reps: 8,
+          weight_kg: 60,
+          duration_seconds: null,
+          rest_seconds: 120,
+          rest_mode: mode,
+        },
+        {
+          reps: 8,
+          weight_kg: 60,
+          duration_seconds: null,
+          rest_seconds: null,
+          rest_mode: mode,
+        },
+      ]);
+    }
+  );
+
   it('reports a missing or empty workout without calling Garmin', async () => {
     vi.mocked(getWorkoutPresetById).mockResolvedValue(undefined);
     expect(await pushPresetToGarmin('u', 1)).toEqual({ status: 'not_found' });

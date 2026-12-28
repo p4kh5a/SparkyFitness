@@ -393,6 +393,7 @@ export function useWorkoutPresetForm({
         // Always sent, so an exercise added in this form starts without a
         // machine instead of the server carrying one over (#3990).
         machine_id: ex.machine_id ?? null,
+        garmin_rest_mode: ex.garmin_rest_mode ?? null,
         sort_order: index,
         sets: ex.sets.map((set) => ({
           ...set,

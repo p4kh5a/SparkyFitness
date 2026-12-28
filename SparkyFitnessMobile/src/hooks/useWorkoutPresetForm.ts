@@ -86,6 +86,7 @@ export function presetFormReducer(
           clientId: action.clientIds[exerciseIdx].exerciseClientId,
           exerciseId: exercise.exercise_id,
           exerciseName: exercise.exercise_name,
+          garminRestMode: exercise.garmin_rest_mode ?? null,
           exerciseCategory: exercise.category ?? null,
           exerciseModality: exercise.modality ?? null,
           images: exercise.image_url ? [exercise.image_url] : [],
