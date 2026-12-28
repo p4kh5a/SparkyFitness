@@ -47,6 +47,7 @@ export interface WorkoutPresetExercise {
   rep_step?: number | null;
   /** Gym machine this exercise is done on (#3990). Null = none. */
   machine_id?: string | null;
+  garmin_rest_mode?: 'manual' | 'off' | null;
   /** The linked machine as the presets API returns it. */
   machine?: PresetExerciseMachine | null;
   workout_plan_assignment_id?: string | number | null;

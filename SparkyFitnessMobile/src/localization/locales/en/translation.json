@@ -15573,5 +15573,11 @@
     "ambiguous": "Garmin: Ambiguous",
     "approximate": "Garmin: Approximate",
     "unmatched": "Garmin: No match"
+  },
+  "garminRest": {
+    "label": "Garmin rest",
+    "default": "Use set rest times",
+    "manual": "Until LAP button",
+    "off": "No rest"
   }
 }

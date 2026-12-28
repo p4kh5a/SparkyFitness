@@ -99,6 +99,7 @@ export const workoutPresetExerciseResponseSchema = z.object({
    * Optional: older servers omit them.
    */
   machine_id: z.string().nullable().optional(),
+  garmin_rest_mode: z.enum(['manual', 'off']).nullable().optional(),
   machine: presetExerciseMachineSchema.nullable().optional(),
   sets: z.array(workoutPresetSetResponseSchema),
 });
@@ -231,6 +232,7 @@ export const workoutPresetExerciseRequestSchema = z
      * before the save (older apps don't send it); null clears it.
      */
     machine_id: z.string().uuid().nullable().optional(),
+    garmin_rest_mode: z.enum(['manual', 'off']).nullable().optional(),
     sets: z.array(workoutPresetSetRequestSchema).optional(),
   })
   .superRefine((val, ctx) => {

@@ -297,6 +297,7 @@ const WorkoutPresetForm: React.FC<WorkoutPresetFormProps> = ({
                         onExerciseFieldChange={handleExerciseFieldChange}
                         machines={machines}
                         machinesConfirmed={machinesConfirmed}
+                        showGarminRest
                         simplified
                       />
                     );

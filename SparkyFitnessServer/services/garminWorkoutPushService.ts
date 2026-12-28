@@ -284,6 +284,7 @@ const presetForGarminSchema = z.object({
       z.object({
         exercise_name: z.string().max(200),
         modality: z.string().nullish(),
+        garmin_rest_mode: z.enum(['manual', 'off']).nullish(),
         sets: z
           .array(
             z.object({
@@ -325,6 +326,9 @@ function toGarminStrengthExercises(
       reps: set.reps && set.reps > 0 ? set.reps : null,
       weight_kg: set.weight && set.weight > 0 ? set.weight : null,
       duration_seconds: set.duration && set.duration > 0 ? set.duration : null,
+      ...(exercise.garmin_rest_mode
+        ? { rest_mode: exercise.garmin_rest_mode }
+        : {}),
       // An explicit 0 means no rest; a blank (null) takes the builder's default.
       rest_seconds:
         typeof set.rest_time === 'number' && set.rest_time >= 0

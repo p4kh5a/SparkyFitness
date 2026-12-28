@@ -22,7 +22,11 @@ const MACHINE_PARAM = 15;
 
 function makeClient(options: {
   ownedMachines?: string[];
-  previousRows?: { exercise_id: string; machine_id: string | null }[];
+  previousRows?: {
+    exercise_id: string;
+    machine_id: string | null;
+    garmin_rest_mode?: 'manual' | 'off' | null;
+  }[];
 }) {
   const owned = options.ownedMachines ?? [];
   return {
@@ -129,6 +133,31 @@ describe('workoutPresetRepository machine links (#3990)', () => {
         /FROM gym_machines WHERE id = ANY/.test(sql)
       )
     ).toBe(false);
+  });
+
+  it('preserves Garmin rest modes on old-client saves and accepts an explicit reset', async () => {
+    const client = makeClient({
+      previousRows: [
+        {
+          exercise_id: CHEST_PRESS,
+          machine_id: null,
+          garmin_rest_mode: 'manual',
+        },
+        { exercise_id: LAT_PULL, machine_id: null, garmin_rest_mode: 'off' },
+      ],
+    });
+    vi.mocked(getClient).mockResolvedValue(client as never);
+    await workoutPresetRepository.updateWorkoutPreset(7, USER_ID, {
+      exercises: [
+        exercise(LAT_PULL, { garmin_rest_mode: null }),
+        exercise(CHEST_PRESS),
+        exercise(BUTTERFLY, { garmin_rest_mode: 'off' }),
+      ],
+    });
+    const modes = client.query.mock.calls
+      .filter(([sql]) => /INSERT INTO workout_preset_exercises/.test(sql))
+      .map(([, params]) => (params as unknown[])[18]);
+    expect(modes).toEqual([null, 'manual', 'off']);
   });
 
   it('update sets, replaces and clears links that are sent', async () => {

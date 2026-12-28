@@ -1636,6 +1636,7 @@ async function pushStrengthWorkout(
         weight_kg: number | null;
         duration_seconds: number | null;
         rest_seconds: number | null;
+        rest_mode?: 'manual' | 'off' | 'timed';
       }[];
     }[];
   }
@@ -1686,6 +1687,7 @@ export interface GarminStrengthPlanWorkout {
       weight_kg: number | null;
       duration_seconds: number | null;
       rest_seconds: number | null;
+      rest_mode?: 'manual' | 'off' | 'timed';
     }[];
   }[];
 }

@@ -47,6 +47,7 @@ export interface WorkoutDraftExercise {
   /** Null when editing a session whose library exercise has since been deleted. */
   exerciseId: string | null;
   exerciseName: string;
+  garminRestMode?: 'manual' | 'off' | null;
   /** Absent/null on pre-modality servers; resolve via `resolveSnapshotModality`. */
   exerciseCategory?: string | null;
   exerciseModality?: ExerciseModality | null;
