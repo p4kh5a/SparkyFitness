@@ -80,6 +80,44 @@ class PublishWorkoutTests(unittest.IsolatedAsyncioTestCase):
         result = await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call)
         self.assertEqual(result["workout_id"], 555)
 
+    async def test_duplicate_names_on_different_pages_are_not_overwritten(self):
+        workouts = [{"workoutName": "Plan W1D1", "workoutId": 7}]
+        workouts += [
+            {"workoutName": f"Other {i}", "workoutId": i + 100}
+            for i in range(99)
+        ]
+        workouts.append({"workoutName": "Plan W1D1", "workoutId": 8})
+        garmin = FakeGarmin(workouts=workouts)
+        with self.assertRaisesRegex(ValueError, "Multiple workouts"):
+            await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call)
+        self.assertFalse([c for c in garmin.calls if c[0] in ("upload", "update", "schedule")])
+
+    async def test_repeated_same_id_is_not_a_duplicate(self):
+        garmin = FakeGarmin(workouts=[
+            {"workoutName": "Plan W1D1", "workoutId": 7},
+            {"workoutName": "Plan W1D1", "workoutId": "7"},
+        ])
+        result = await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call)
+        self.assertTrue(result["replaced"])
+        self.assertEqual(str(result["workout_id"]), "7")
+
+    async def test_match_without_id_does_not_create_copy(self):
+        garmin = FakeGarmin(workouts=[{"workoutName": "Plan W1D1"}])
+        with self.assertRaisesRegex(ValueError, "no id"):
+            await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call)
+        self.assertFalse([c for c in garmin.calls if c[0] in ("upload", "update", "schedule")])
+
+    async def test_unverified_uniqueness_does_not_overwrite(self):
+        workouts = [{"workoutName": "Plan W1D1", "workoutId": 7}]
+        workouts += [
+            {"workoutName": f"Other {i}", "workoutId": i + 100}
+            for i in range(499)
+        ]
+        garmin = FakeGarmin(workouts=workouts)
+        with self.assertRaisesRegex(ValueError, "unique workout"):
+            await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call)
+        self.assertFalse([c for c in garmin.calls if c[0] in ("upload", "update", "schedule")])
+
     async def test_missing_workout_id_from_garmin_is_an_error(self):
         garmin = FakeGarmin()
         garmin.upload_workout = lambda workout: {}

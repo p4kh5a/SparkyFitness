@@ -91,19 +91,26 @@ def _same_workout(entry: dict[str, Any], workout_id: int | str) -> bool:
 async def find_workout_id(
     garmin: Any, name: str, call: AsyncGarminCall
 ) -> int | str | None:
-    """The id of the person's own workout with exactly this name, if any."""
+    """Find a unique exact name, refusing to overwrite an ambiguous workout."""
+    matching_id: int | str | None = None
     for page in range(MAX_PAGES):
         workouts = await call(
             garmin.get_workouts, page * PAGE, PAGE, my_workouts_only=True
         )
         for workout in workouts or []:
-            if workout.get("workoutName") == name and workout.get("workoutId"):
-                return workout["workoutId"]
+            if workout.get("workoutName") != name:
+                continue
+            workout_id = workout.get("workoutId")
+            if not workout_id:
+                raise ValueError("A matching Garmin workout has no id; cannot safely replace it.")
+            if matching_id is not None and str(matching_id) != str(workout_id):
+                raise ValueError("Multiple workouts on Garmin Connect have this name; cannot safely choose one.")
+            matching_id = workout_id
         if not workouts or len(workouts) < PAGE:
-            return None
-    # Never report "not found" past the pages we read: that would upload a copy.
+            return matching_id
+    # A match is not proven unique if the remaining pages were not read.
     raise ValueError(
-        f"Could not tell whether the workout already exists: more than {MAX_PAGES * PAGE} workouts on Garmin Connect."
+        f"Could not verify a unique workout: more than {MAX_PAGES * PAGE} workouts on Garmin Connect."
     )
 
 
