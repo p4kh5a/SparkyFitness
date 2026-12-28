@@ -53,6 +53,7 @@ vi.mock('../integrations/garminconnect/garminConnectService.js', async () => {
           hasVerifiedExternalUserId: true,
         },
       }),
+      assertGarminLinkSession: vi.fn(),
       pushStrengthWorkout: vi.fn(),
       pushStrengthPlan: vi.fn(),
     },

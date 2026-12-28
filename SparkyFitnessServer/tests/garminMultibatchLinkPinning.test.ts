@@ -3,6 +3,10 @@ import externalProviderRepository from '../models/externalProviderRepository.js'
 import { getRunProgram } from '../models/runProgramRepository.js';
 import { getWorkoutPlanTemplateById } from '../models/workoutPlanTemplateRepository.js';
 import { getWorkoutPresetById } from '../models/workoutPresetRepository.js';
+import {
+  reserveGarminPresetName,
+  saveGarminPresetLink,
+} from '../models/garminPresetLinkRepository.js';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('axios', () => ({
@@ -54,6 +58,23 @@ vi.mock('../models/workoutPlanTemplateRepository.js', () => ({
 }));
 vi.mock('../models/workoutPresetRepository.js', () => ({
   getWorkoutPresetById: vi.fn(),
+}));
+
+// Keep the real account identity checks, but isolate the SQL session locks
+// and association persistence from this HTTP/token integration test.
+vi.mock('../utils/workoutPresetLocks.js', () => ({
+  withWorkoutPresetSessionLocks: vi.fn(async (_user, _ids, run) =>
+    run({ client: {}, heldLockKeys: [] })
+  ),
+}));
+vi.mock('../models/garminPresetLinkRepository.js', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../models/garminPresetLinkRepository.js')
+  >()),
+  readGarminPresetLink: vi.fn(),
+  reserveGarminPresetName: vi.fn(),
+  saveGarminPresetLink: vi.fn(),
+  otherGarminPresetWorkoutIds: vi.fn().mockResolvedValue([]),
 }));
 
 const { getGarminConnection } =
@@ -381,6 +402,8 @@ describe('multi-batch Garmin workout push link pinning', () => {
     expect(planResult.status === 'pushed' && planResult.workouts).toHaveLength(
       25
     );
+    expect(saveGarminPresetLink).toHaveBeenCalledTimes(25);
+    expect(reserveGarminPresetName).toHaveBeenCalledTimes(25);
     expect(
       planResult.status === 'pushed' && planResult.partial
     ).toBeUndefined();
@@ -437,6 +460,8 @@ describe('multi-batch Garmin workout push link pinning', () => {
     expect(planResult.status === 'pushed' && planResult.workouts).toHaveLength(
       20
     );
+    expect(saveGarminPresetLink).not.toHaveBeenCalled();
+    expect(reserveGarminPresetName).toHaveBeenCalledTimes(20);
   });
 
   it('stops before batch 2 and never writes to account B on in-place or new-row replacement', async () => {
@@ -715,7 +740,7 @@ describe('multi-batch Garmin workout push link pinning', () => {
     expect(result.status === 'pushed' && result.workouts).toHaveLength(20);
   });
 
-  it('keeps synthetic pin when refreshed GUID persistence fails or CAS skips without advancing the stored row', async () => {
+  it('keeps synthetic run pin when persistence fails and refuses unverified strength associations', async () => {
     // 1. Persistence throws on a synthetic row receiving GUID A -> row stays
     //    synthetic, pin stays synthetic, and batch 2 completes without false link_changed.
     activeRow = {
@@ -755,9 +780,8 @@ describe('multi-batch Garmin workout push link pinning', () => {
       afterThrow.status === 'pushed' && afterThrow.partial
     ).toBeUndefined();
 
-    // 2. CAS returns saved === false while stored row remains synthetic (another
-    //    sync rotated synthetic tokens without a GUID) -> pin stays synthetic and
-    //    batch 2 still completes on a strength plan.
+    // Linked strength presets require a verified account before reserving
+    // names or writing remote IDs. An unidentified account must fail closed.
     post.mockReset();
     activeRow = {
       id: 'prov-1',
@@ -766,31 +790,10 @@ describe('multi-batch Garmin workout push link pinning', () => {
       external_user_id: 'garmin_user_user-1',
       garth_dump: JSON.stringify(makeTokens(null, 10)),
     };
-    calls = 0;
-    post.mockImplementation(
-      async (_url, body: { workouts: { name: string; dates: string[] }[] }) => {
-        calls += 1;
-        if (calls === 1) {
-          activeRow = {
-            ...activeRow!,
-            garth_dump: JSON.stringify(makeTokens(null, 11)),
-          };
-          return strengthResults(
-            body.workouts,
-            calls * 100,
-            makeTokens('guid-account-a', 12)
-          );
-        }
-        return strengthResults(body.workouts, calls * 100);
-      }
+    await expect(pushWorkoutPlanToGarmin('user-1', 9, 4)).rejects.toThrow(
+      'Garmin account identity is unavailable'
     );
-
-    const afterSkip = await pushWorkoutPlanToGarmin('user-1', 9, 4);
-    expect(post).toHaveBeenCalledTimes(2);
-    expect(afterSkip.status === 'pushed' && afterSkip.workouts).toHaveLength(
-      25
-    );
-    expect(afterSkip.status === 'pushed' && afterSkip.partial).toBeUndefined();
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('allows concurrent same-account refresh GUID upgrade when batch 1 returns no tokens, while stopping explicit relinks', async () => {
@@ -1148,6 +1151,7 @@ describe('multi-batch Garmin workout push link pinning', () => {
       statusCode: 409,
     });
     expect(post).not.toHaveBeenCalled();
+    expect(reserveGarminPresetName).not.toHaveBeenCalled();
   });
 
   it('remembers observed verified GUID when batch 1 save throws so a later conflicting GUID still fails closed', async () => {

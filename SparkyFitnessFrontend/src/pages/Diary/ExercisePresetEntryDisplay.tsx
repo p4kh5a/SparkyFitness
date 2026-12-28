@@ -8,7 +8,6 @@ import { useUpdateWorkoutPresetMutation } from '@/hooks/Exercises/useWorkoutPres
 import WorkoutPresetForm from '@/pages/Exercises/WorkoutPresetForm';
 import type { WorkoutPreset } from '@/types/workout';
 import { fetchGarminPresetReview } from '@/hooks/Integrations/useGarminCatalog';
-import { useToast } from '@/hooks/use-toast';
 import {
   Tooltip,
   TooltipContent,
@@ -111,6 +110,90 @@ interface ExercisePresetEntryDisplayProps {
   getEnergyUnitString: (unit: 'kcal' | 'kJ') => string;
 }
 
+/** Only mount review-specific state and mutations on eligible Garmin entries.
+ * Unmount on account/session changes so a pending response cannot open a stale editor. */
+function GarminPresetReview({
+  presetEntry,
+  ownerId,
+}: {
+  presetEntry: PresetSessionEntry;
+  ownerId: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const { mutateAsync: updateGarminPreset } = useUpdateWorkoutPresetMutation();
+  const [reviewPreset, setReviewPreset] = useState<WorkoutPreset | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const openGarminReview = async () => {
+    if (reviewLoading) return;
+    setReviewLoading(true);
+    try {
+      const review = await fetchGarminPresetReview(presetEntry, ownerId);
+      if (!mounted.current) return;
+      if (!review.matched) throw new Error('No matching exercises.');
+      if (review.unmatched)
+        toast({
+          title: t(
+            'garminPush.reviewUnmatched',
+            'Some exercises did not match; review them manually.'
+          ),
+        });
+      setReviewPreset(review.preset);
+    } catch {
+      if (mounted.current)
+        toast({
+          variant: 'destructive',
+          title: t(
+            'garminPush.reviewFailed',
+            'Could not prepare the linked preset for review.'
+          ),
+        });
+    } finally {
+      if (mounted.current) setReviewLoading(false);
+    }
+  };
+
+  return (
+    <div className="px-4 pb-2">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={reviewLoading}
+        onClick={() => void openGarminReview()}
+      >
+        {t('garminPush.reviewPreset', 'Review and update existing preset')}
+      </Button>
+      {reviewPreset && (
+        <WorkoutPresetForm
+          isOpen
+          initialPreset={reviewPreset}
+          onClose={() => setReviewPreset(null)}
+          onSave={(data) => {
+            if (!mounted.current) return;
+            void updateGarminPreset({
+              id: String(reviewPreset.id),
+              data: {
+                ...data,
+                expected_updated_at: reviewPreset.updated_at,
+              },
+            })
+              .then(() => {
+                if (mounted.current) setReviewPreset(null);
+              })
+              .catch(() => undefined);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 const ExercisePresetEntryDisplay: React.FC<ExercisePresetEntryDisplayProps> = ({
   presetEntry,
   linkedStats,
@@ -139,37 +222,6 @@ const ExercisePresetEntryDisplay: React.FC<ExercisePresetEntryDisplayProps> = ({
   const canGiveFeedback = hasWritePermission('diary');
   const navigate = useNavigate();
   const { mutateAsync: updatePresetSession } = useUpdatePresetSessionMutation();
-  const { mutateAsync: updateGarminPreset } = useUpdateWorkoutPresetMutation();
-  const [reviewPreset, setReviewPreset] = useState<WorkoutPreset | null>(null);
-  const [reviewLoading, setReviewLoading] = useState(false);
-  const { toast: reviewToast } = useToast();
-  const openGarminReview = async () => {
-    if (presetEntry.workout_preset_id == null || reviewLoading) return;
-    setReviewLoading(true);
-    try {
-      const review = await fetchGarminPresetReview(presetEntry, currentUserId);
-      if (!review.matched) throw new Error('No matching exercises.');
-      if (review.unmatched)
-        reviewToast({
-          title: t(
-            'garminPush.reviewUnmatched',
-            'Some exercises did not match; review them manually.'
-          ),
-        });
-      setReviewPreset(review.preset);
-    } catch {
-      reviewToast({
-        variant: 'destructive',
-        title: t(
-          'garminPush.reviewFailed',
-          'Could not prepare the linked preset for review.'
-        ),
-      });
-    } finally {
-      setReviewLoading(false);
-    }
-  };
-
   const [isResuming, setIsResuming] = useState(false);
   // Who the page belongs to now, and whether it is still on screen: a reopen
   // that answers after another account or profile took over, or after the
@@ -658,38 +710,12 @@ const ExercisePresetEntryDisplay: React.FC<ExercisePresetEntryDisplayProps> = ({
             canGiveFeedback &&
             !isActingOnBehalf &&
             currentUserId === activeUserId && (
-              <div className="px-4 pb-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={reviewLoading}
-                  onClick={() => void openGarminReview()}
-                >
-                  {t(
-                    'garminPush.reviewPreset',
-                    'Review and update existing preset'
-                  )}
-                </Button>
-              </div>
+              <GarminPresetReview
+                key={`${activeUserId}:${presetEntry.id}:${presetEntry.workout_preset_id}`}
+                presetEntry={presetEntry}
+                ownerId={currentUserId}
+              />
             )}
-          {reviewPreset && (
-            <WorkoutPresetForm
-              isOpen
-              initialPreset={reviewPreset}
-              onClose={() => setReviewPreset(null)}
-              onSave={(data) => {
-                void updateGarminPreset({
-                  id: String(reviewPreset.id),
-                  data: {
-                    ...data,
-                    expected_updated_at: reviewPreset.updated_at,
-                  },
-                })
-                  .then(() => setReviewPreset(null))
-                  .catch(() => undefined);
-              }}
-            />
-          )}
 
           {/* Description / notes / gym */}
           {(presetEntry.description ||

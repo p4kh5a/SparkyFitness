@@ -387,6 +387,7 @@ export async function pushPresetToGarmin(
       const day = date ?? todayInZone(await loadUserTimezone(userId));
       const session = await garminConnectService.pinGarminLinkSession(userId);
       if (!session) throw new Error('Garmin Connect account not found.');
+      await garminConnectService.assertGarminLinkSession(userId, session);
       const key = garminPresetLinkKey(session);
       const linkedId = await readGarminPresetLink(
         client,
@@ -429,8 +430,7 @@ export async function pushPresetToGarmin(
           },
           session
         );
-      if (session.abortedReason)
-        throw new GarminLinkChangedError(session.abortedReason);
+      await garminConnectService.assertGarminLinkSession(userId, session);
       await saveGarminPresetLink(client, userId, presetId, key, workoutId);
       return {
         status: 'pushed',
@@ -659,6 +659,7 @@ export async function pushWorkoutPlanToGarmin(
             if (!pinned) throw new Error('Garmin Connect account not found.');
             session.pinned = pinned.pinned;
           }
+          await garminConnectService.assertGarminLinkSession(userId, session);
           const key = garminPresetLinkKey(session);
           const outgoing: GarminStrengthPlanWorkout[] = [];
           for (const { presetId, name, dates, exercises } of group) {
@@ -716,10 +717,17 @@ export async function pushWorkoutPlanToGarmin(
             outgoing,
             session
           );
-          if (session.abortedReason)
-            throw new GarminLinkChangedError(session.abortedReason);
           if (published.length !== group.length)
             throw new Error('Garmin returned an incomplete plan.');
+          // The remote batch already succeeded. Return its receipts even if
+          // the account was removed or changed, but never save IDs for that link.
+          try {
+            await garminConnectService.assertGarminLinkSession(userId, session);
+          } catch (error) {
+            if (!(error instanceof GarminLinkChangedError)) throw error;
+            session.abortedReason = error.reason;
+            return published;
+          }
           for (const [index, result] of published.entries()) {
             await saveGarminPresetLink(
               client,
@@ -753,6 +761,13 @@ export async function pushWorkoutPlanToGarmin(
         replaced: result.replaced,
         unmatched: result.unmatched,
       });
+    }
+    if (session.abortedReason) {
+      stoppedReason = session.abortedReason;
+      remainingWorkouts = batches
+        .slice(batchIndex + 1)
+        .reduce((sum, pending) => sum + pending.length, 0);
+      break;
     }
   }
   const all = sentItems.flatMap((item) => item.dates).sort();

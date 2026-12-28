@@ -923,6 +923,14 @@ async function resolvePinnedGarminSnapshot(
   return snapshot;
 }
 
+/** Revalidate the account before changing persistent workout associations. */
+async function assertGarminLinkSession(
+  userId: string,
+  session: GarminLinkSession
+): Promise<void> {
+  await resolvePinnedGarminSnapshot(userId, session);
+}
+
 /**
  * Persists refreshed tokens for a batch sent with `snapshot`, rejecting any
  * verified `garmin_guid` that conflicts with the pinned account. DB save errors
@@ -1953,6 +1961,7 @@ async function pushWaterChanges(
 
 export {
   pinGarminLinkSession,
+  assertGarminLinkSession,
   garminLogin,
   garminResumeLogin,
   handleGarminTokens,
@@ -1981,6 +1990,7 @@ export default {
   fetchGarminExerciseCatalog,
   fetchGarminExerciseMatches,
   pinGarminLinkSession,
+  assertGarminLinkSession,
   garminLogin,
   garminResumeLogin,
   handleGarminTokens,
