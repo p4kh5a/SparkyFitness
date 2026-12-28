@@ -1,0 +1,120 @@
+name: Custom fork Android build
+
+on:
+  push:
+    branches: [integration/garmin-workflow]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-android-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'p4kh5a/SparkyFitness' && github.ref == 'refs/heads/integration/garmin-workflow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      APP_VARIANT: production
+      SPARKY_FORK_VERSION_CODE: ${{ github.run_number }}
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs="-Xmx6144m -XX:MaxMetaspaceSize=1024m" -Dorg.gradle.caching=true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          package-manager-cache: false
+          node-version: "26"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Select signing identity
+        env:
+          KEYSTORE_BASE64: ${{ secrets.CUSTOM_ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.CUSTOM_ANDROID_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.CUSTOM_ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.CUSTOM_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore="$RUNNER_TEMP/sparky-custom.keystore"
+          if [[ -n "$KEYSTORE_BASE64" || -n "$KEY_ALIAS" || -n "$STORE_PASSWORD" || -n "$KEY_PASSWORD" ]]; then
+            # Refuse a partially configured release key; never silently change identity.
+            test -n "$KEYSTORE_BASE64" && test -n "$KEY_ALIAS" && test -n "$STORE_PASSWORD" && test -n "$KEY_PASSWORD" || {
+              echo 'All four CUSTOM_ANDROID signing secrets must be configured.' >&2
+              exit 1
+            }
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+            mode=release
+          else
+            # Installable preview only. A new private key per run is intentional:
+            # never distribute a public or hardcoded signing key.
+            mode=preview
+            KEY_ALIAS=sparky-preview
+            STORE_PASSWORD="$(openssl rand -hex 24)"
+            KEY_PASSWORD="$STORE_PASSWORD"
+            echo "::add-mask::$STORE_PASSWORD"
+            export STORE_PASSWORD KEY_PASSWORD
+            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
+              -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname 'CN=SparkyFitness Fork Preview'
+          fi
+          {
+            echo "SPARKY_FORK_ANDROID=$mode"
+            echo "SPARKY_RELEASE_STORE_FILE=$keystore"
+            echo "SPARKY_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "SPARKY_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "SPARKY_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          if [[ "$mode" == preview ]]; then
+            echo 'Preview uses a per-run signing key; uninstall only the previous preview before replacing it. The official app is separate.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Generate Android project
+        working-directory: SparkyFitnessMobile
+        run: |
+          set -euo pipefail
+          pnpm exec expo prebuild --platform android --clean
+          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=1024m/' android/gradle.properties
+          sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
+          printf '\norg.gradle.caching=true\norg.gradle.workers.max=2\n' >> android/gradle.properties
+          chmod +x android/gradlew
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
+      - name: Generate native codegen
+        working-directory: SparkyFitnessMobile/android
+        run: ./gradlew :react-native-async-storage_async-storage:generateCodegenArtifactsFromSchema --no-daemon
+      - name: Build signed ARM64 phone APK
+        working-directory: SparkyFitnessMobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+      - name: Verify APK signature and identity
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(SparkyFitnessMobile/android/app/build/outputs/apk/release/*.apk)
+          test "${#files[@]}" -eq 1
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --verbose --print-certs "${files[0]}"
+          expected='com.sparkyapps.sparkyfitness.p4kh5a'
+          if [[ "$SPARKY_FORK_ANDROID" == preview ]]; then expected="$expected.preview"; fi
+          "$build_tools/aapt" dump badging "${files[0]}" | grep -F "package: name='$expected'"
+          mkdir -p custom-apk
+          cp "${files[0]}" "custom-apk/sparkyfitness-$SPARKY_FORK_ANDROID-arm64-$GITHUB_SHA.apk"
+          (cd custom-apk && sha256sum *.apk > SHA256SUMS.txt)
+      - name: Upload signed APK for testing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sparkyfitness-custom-android-${{ github.sha }}
+          path: custom-apk/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Delete signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sparky-custom.keystore"

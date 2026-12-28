@@ -139,12 +139,29 @@ export default ({ config }: ConfigContext): Partial<ExpoConfig> => {
   const environment = process.env.APP_VARIANT || 'dev';
 
   const isDev = environment === 'dev' || environment === 'development';
+  const forkMode = process.env.SPARKY_FORK_ANDROID;
+  if (forkMode && forkMode !== 'preview' && forkMode !== 'release') {
+    throw new Error('SPARKY_FORK_ANDROID must be preview or release.');
+  }
+  const forkPackage = 'com.sparkyapps.sparkyfitness.p4kh5a';
+  const forkVersionCode = Number(process.env.SPARKY_FORK_VERSION_CODE);
+  if (
+    forkMode &&
+    (!Number.isInteger(forkVersionCode) ||
+      forkVersionCode < 1 ||
+      forkVersionCode > 2100000000)
+  ) {
+    throw new Error(
+      'SPARKY_FORK_VERSION_CODE must be a positive Android version code.'
+    );
+  }
 
   // NFC tag links (#941) are on for production builds. A dev build keeps them
   // only when ENABLE_NFC_LINKS=1 (and it is signed with a paid team): a free
   // Personal Team cannot sign the NFC or Associated Domains capabilities, and
   // the tag site must list the dev app id (the maintainer's own is listed).
-  const nfcLinks = !isDev || process.env.ENABLE_NFC_LINKS === '1';
+  const nfcLinks =
+    !forkMode && (!isDev || process.env.ENABLE_NFC_LINKS === '1');
 
   if (isDev) {
     androidPermissions.push(...devAndroidPermissions);
@@ -177,7 +194,12 @@ export default ({ config }: ConfigContext): Partial<ExpoConfig> => {
 
   return {
     ...config,
-    name: APP_NAME,
+    name:
+      forkMode === 'preview'
+        ? 'SparkyFitness Custom Preview'
+        : forkMode === 'release'
+          ? 'SparkyFitness Custom'
+          : APP_NAME,
     slug: APP_SLUG,
     version: packageJson.version,
     locales: Object.fromEntries(
@@ -258,7 +280,15 @@ export default ({ config }: ConfigContext): Partial<ExpoConfig> => {
       icon: './assets/icons/appicon.icon',
     },
     android: {
-      package: isDev ? DEV_PACKAGE : PROD_PACKAGE,
+      package:
+        forkMode === 'preview'
+          ? `${forkPackage}.preview`
+          : forkMode === 'release'
+            ? forkPackage
+            : isDev
+              ? DEV_PACKAGE
+              : PROD_PACKAGE,
+      ...(forkMode ? { versionCode: forkVersionCode } : {}),
       permissions: androidPermissions,
       // Exclude the app's files from Android Auto Backup / adb backup. The
       // offline SQLite cache (src/offline) holds health data in cleartext, and

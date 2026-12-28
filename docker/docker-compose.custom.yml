@@ -1,0 +1,9 @@
+# Apply on top of the existing compose file, with an explicit tested commit tag.
+# This override does not change the database, environment, volumes or networks.
+services:
+  sparkyfitness-frontend:
+    image: ghcr.io/p4kh5a/sparkyfitness-frontend:${SPARKY_CUSTOM_TAG:?Set SPARKY_CUSTOM_TAG to the tested sha-commit tag}
+  sparkyfitness-server:
+    image: ghcr.io/p4kh5a/sparkyfitness-server:${SPARKY_CUSTOM_TAG:?Set SPARKY_CUSTOM_TAG to the tested sha-commit tag}
+  sparkyfitness-garmin:
+    image: ghcr.io/p4kh5a/sparkyfitness-garmin:${SPARKY_CUSTOM_TAG:?Set SPARKY_CUSTOM_TAG to the tested sha-commit tag}
