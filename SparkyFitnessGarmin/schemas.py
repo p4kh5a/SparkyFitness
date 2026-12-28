@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -145,6 +147,7 @@ class StrengthSet(BaseModel):
     weight_kg: float | None = None
     duration_seconds: int | None = None
     rest_seconds: int | None = None
+    rest_mode: Literal["off", "timed", "manual"] | None = None
 
 
 class StrengthExercise(BaseModel):

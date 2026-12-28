@@ -8,8 +8,10 @@ from typing import Any
 
 from garminconnect.exercises import BY_NAME, EXERCISES
 from garminconnect.workout import (
+    ConditionType,
     StrengthWorkout,
     WorkoutSegment,
+    create_repeat_group,
     create_strength_exercise_step,
     create_strength_rest_step,
     create_strength_set,
@@ -167,7 +169,24 @@ def garmin_workout_name(name: str) -> str:
 
 
 def _sets_signature(s: dict[str, Any]) -> tuple:
-    return (s.get("reps"), s.get("weight_kg"), s.get("duration_seconds"), s.get("rest_seconds"))
+    return (
+        s.get("reps"), s.get("weight_kg"), s.get("duration_seconds"),
+        s.get("rest_seconds"), s.get("rest_mode"),
+    )
+
+
+def _explicit_rest_step(mode: str, seconds: int, order: int):
+    if mode == "manual":
+        return create_strength_rest_step(0, order).model_copy(update={
+            "endCondition": {
+                "conditionTypeId": ConditionType.LAP_BUTTON,
+                "conditionTypeKey": "lap.button",
+                "displayOrder": 1,
+                "displayable": True,
+            },
+            "endConditionValue": None,
+        })
+    return create_strength_rest_step(float(seconds), order)
 
 
 def build_strength_workout(
@@ -203,6 +222,47 @@ def build_strength_workout(
             rest = _rest_seconds(current.get("rest_seconds"))
             duration = current.get("duration_seconds")
             is_last_block = index + run >= len(sets) and exercise is exercises[-1]
+
+            mode = current.get("rest_mode")
+            if mode is not None:
+                if mode not in ("manual", "timed", "off"):
+                    raise ValueError(f"Unknown rest mode: {mode}")
+                if mode == "timed" and rest == 0:
+                    raise ValueError("Timed rest requires a positive duration.")
+
+                def exercise_step(step_order):
+                    if duration and not current.get("reps"):
+                        return create_strength_timed_step(
+                            category, step_order, float(duration), garmin_name, weight, note
+                        )
+                    return create_strength_exercise_step(
+                        category, step_order, _int(current.get("reps"), DEFAULT_REPS),
+                        garmin_name, weight, note
+                    )
+
+                work_seconds = int(duration) if duration and not current.get("reps") else 40
+                if run > 1 and mode != "off":
+                    # Retain compact repeat blocks, without a rest after the final set.
+                    steps.append(create_repeat_group(
+                        run,
+                        [exercise_step(order + 1), _explicit_rest_step(mode, rest, order + 2)],
+                        order,
+                        skip_last_rest_step=True if is_last_block else None,
+                    ))
+                    order += 3
+                else:
+                    for rep in range(run):
+                        steps.append(exercise_step(order))
+                        order += 1
+                        if mode != "off" and not (is_last_block and rep == run - 1):
+                            steps.append(_explicit_rest_step(mode, rest, order))
+                            order += 1
+                total_seconds += run * work_seconds
+                if mode == "timed":
+                    total_seconds += (run - int(is_last_block)) * rest
+                # Manual rest is unbounded, so estimated duration counts work only.
+                index += run
+                continue
 
             if duration and not current.get("reps"):
                 for rep in range(run):
