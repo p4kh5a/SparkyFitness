@@ -4,6 +4,7 @@ from fastapi import FastAPI
 import uvicorn
 from dotenv import load_dotenv  # Import load_dotenv
 from routes import router as garmin_router
+from exercise_catalog_routes import router as catalog_router
 
 logging.basicConfig(
     level=getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO)
@@ -20,6 +21,7 @@ logger.info(f"Garmin service configured to run on port: {PORT}")
 
 app = FastAPI()
 app.include_router(garmin_router)
+app.include_router(catalog_router)
 
 
 @app.get("/")
