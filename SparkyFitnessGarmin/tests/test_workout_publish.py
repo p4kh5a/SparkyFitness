@@ -133,6 +133,19 @@ class LinkedWorkoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["workout_id"], 7)
         self.assertEqual(garmin.calls, [("update", 7, 7)])
 
+    async def test_linked_schedule_uses_id_even_after_rename(self):
+        garmin = FakeGarmin(workouts=[{"workoutName": "Plan W1D1", "workoutId": 8}])
+        garmin.get_workout_by_id = lambda workout_id: {"workoutId": 7}
+        result = await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call, linked_id=7)
+        self.assertEqual(result["workout_id"], 7)
+        self.assertEqual(garmin.calls, [("update", 7, 7), ("schedule", 7, "2026-12-06")])
+
+    async def test_existing_name_owned_by_other_preset_is_not_overwritten(self):
+        garmin = FakeGarmin(workouts=[{"workoutName": "Plan W1D1", "workoutId": 8}])
+        with self.assertRaisesRegex(ValueError, "already linked"):
+            await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call, excluded_ids=[8])
+        self.assertFalse([c for c in garmin.calls if c[0] in ("upload", "update", "schedule")])
+
     async def test_missing_or_mismatched_target_fails_without_writes(self):
         for existing in (None, {}, {"workoutId": 8}):
             garmin = FakeGarmin()

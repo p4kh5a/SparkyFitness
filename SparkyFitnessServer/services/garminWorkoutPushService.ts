@@ -15,6 +15,14 @@ import { loadUserTimezone } from '../utils/timezoneLoader.js';
 import { garminWorkoutName } from './garmin/garminWorkoutName.js';
 import { getRunProgram } from '../models/runProgramRepository.js';
 import { getWorkoutPresetById } from '../models/workoutPresetRepository.js';
+import { withWorkoutPresetSessionLocks } from '../utils/workoutPresetLocks.js';
+import {
+  garminPresetLinkKey,
+  readGarminPresetLink,
+  reserveGarminPresetName,
+  saveGarminPresetLink,
+  otherGarminPresetWorkoutIds,
+} from '../models/garminPresetLinkRepository.js';
 import {
   getActiveWorkoutPlanForDate,
   getWorkoutPlanTemplateById,
@@ -283,6 +291,7 @@ const presetForGarminSchema = z.object({
     .array(
       z.object({
         exercise_name: z.string().max(200),
+        garmin_native_id: z.string().nullish(),
         modality: z.string().nullish(),
         garmin_rest_mode: z.enum(['manual', 'off']).nullish(),
         sets: z
@@ -322,6 +331,9 @@ function toGarminStrengthExercises(
 ): GarminStrengthPlanWorkout['exercises'] {
   return exercises.map((exercise) => ({
     name: exercise.exercise_name,
+    ...(exercise.garmin_native_id?.startsWith('catalog:')
+      ? { native_id: exercise.garmin_native_id }
+      : {}),
     sets: exercise.sets.map((set) => ({
       reps: set.reps && set.reps > 0 ? set.reps : null,
       weight_kg: set.weight && set.weight > 0 ? set.weight : null,
@@ -355,32 +367,81 @@ export type PushStrengthWorkoutResult =
 export async function pushPresetToGarmin(
   userId: string,
   presetId: number | string,
-  date?: string
+  date?: string,
+  updateOnly = false
 ): Promise<PushStrengthWorkoutResult> {
-  const row: unknown = await getWorkoutPresetById(presetId, userId);
-  if (!isOwnPreset(row, userId)) return { status: 'not_found' };
-  const parsed = presetForGarminSchema.safeParse(row);
-  // A saved workout that is there but over the size limits is not "missing".
-  if (!parsed.success) return { status: row ? 'unsupported' : 'not_found' };
-  const preset = parsed.data;
-  if (preset.exercises.length === 0) return { status: 'empty' };
-  if (hasDistanceSets(preset.exercises)) return { status: 'unsupported' };
+  return withWorkoutPresetSessionLocks(
+    userId,
+    [presetId, `garmin:${userId}`],
+    async ({ client }) => {
+      if (!client) throw new Error('Garmin preset lock missing.');
+      const row: unknown = await getWorkoutPresetById(presetId, userId, client);
+      if (!isOwnPreset(row, userId)) return { status: 'not_found' };
+      const parsed = presetForGarminSchema.safeParse(row);
+      // A saved workout that is there but over the size limits is not "missing".
+      if (!parsed.success) return { status: row ? 'unsupported' : 'not_found' };
+      const preset = parsed.data;
+      if (preset.exercises.length === 0) return { status: 'empty' };
+      if (hasDistanceSets(preset.exercises)) return { status: 'unsupported' };
 
-  const day = date ?? todayInZone(await loadUserTimezone(userId));
-  const { workoutId, unmatched } =
-    await garminConnectService.pushStrengthWorkout(userId, {
-      name: preset.name,
-      date: day,
-      exercises: toGarminStrengthExercises(preset.exercises),
-    });
-  return {
-    status: 'pushed',
-    workoutId,
-    date: day,
-    name: preset.name,
-    exercises: preset.exercises.length,
-    unmatched,
-  };
+      const day = date ?? todayInZone(await loadUserTimezone(userId));
+      const session = await garminConnectService.pinGarminLinkSession(userId);
+      if (!session) throw new Error('Garmin Connect account not found.');
+      const key = garminPresetLinkKey(session);
+      const linkedId = await readGarminPresetLink(
+        client,
+        userId,
+        presetId,
+        key
+      );
+      if (updateOnly && !linkedId) {
+        throw Object.assign(
+          new Error('Send this preset to Garmin first to link it.'),
+          { status: 409 }
+        );
+      }
+      if (!linkedId)
+        await reserveGarminPresetName(
+          client,
+          userId,
+          presetId,
+          key,
+          preset.name
+        );
+      const excludedIds = await otherGarminPresetWorkoutIds(
+        client,
+        userId,
+        presetId,
+        key
+      );
+      const { workoutId, unmatched } =
+        await garminConnectService.pushStrengthWorkout(
+          userId,
+          {
+            name: preset.name,
+            date: day,
+            exercises: toGarminStrengthExercises(preset.exercises),
+            ...(linkedId ? { workout_id: linkedId } : {}),
+            ...(excludedIds.length
+              ? { excluded_workout_ids: excludedIds }
+              : {}),
+            ...(updateOnly ? { update_only: true } : {}),
+          },
+          session
+        );
+      if (session.abortedReason)
+        throw new GarminLinkChangedError(session.abortedReason);
+      await saveGarminPresetLink(client, userId, presetId, key, workoutId);
+      return {
+        status: 'pushed',
+        workoutId,
+        date: day,
+        name: preset.name,
+        exercises: preset.exercises.length,
+        unmatched,
+      };
+    }
+  );
 }
 
 export type PushStrengthPlanResult =
@@ -507,7 +568,8 @@ export async function pushWorkoutPlanToGarmin(
     }
   }
 
-  const items: GarminStrengthPlanWorkout[] = [];
+  type PresetPlanItem = GarminStrengthPlanWorkout & { presetId: string };
+  const items: PresetPlanItem[] = [];
   const skipped: string[] = [];
   for (const [presetId, days] of daysByPreset) {
     if (days.size === 0) continue;
@@ -526,12 +588,21 @@ export async function pushWorkoutPlanToGarmin(
       continue;
     }
     items.push({
+      presetId,
       name: preset.name,
       dates: [...days].sort(),
       exercises: toGarminStrengthExercises(preset.exercises),
     });
   }
   if (items.length === 0) return { status: 'no_workout' };
+  if (new Set(items.map((item) => item.name)).size !== items.length) {
+    throw Object.assign(
+      new Error(
+        'The plan contains presets with the same name. Rename them before exporting.'
+      ),
+      { status: 409 }
+    );
+  }
   const totalDays = items.reduce((sum, item) => sum + item.dates.length, 0);
   const totalSets = items.reduce(
     (sum, item) =>
@@ -546,8 +617,8 @@ export async function pushWorkoutPlanToGarmin(
     return { status: 'too_large' };
   }
 
-  const batches: GarminStrengthPlanWorkout[][] = [];
-  let batch: GarminStrengthPlanWorkout[] = [];
+  const batches: PresetPlanItem[][] = [];
+  let batch: PresetPlanItem[] = [];
   let batchDays = 0;
   for (const item of items) {
     if (
@@ -577,10 +648,89 @@ export async function pushWorkoutPlanToGarmin(
       ReturnType<typeof garminConnectService.pushStrengthPlan>
     >;
     try {
-      results = await garminConnectService.pushStrengthPlan(
+      results = await withWorkoutPresetSessionLocks(
         userId,
-        group,
-        session
+        [`garmin:${userId}`, ...group.map((item) => item.presetId)],
+        async ({ client }) => {
+          if (!client) throw new Error('Garmin preset lock missing.');
+          if (!session.pinned) {
+            const pinned =
+              await garminConnectService.pinGarminLinkSession(userId);
+            if (!pinned) throw new Error('Garmin Connect account not found.');
+            session.pinned = pinned.pinned;
+          }
+          const key = garminPresetLinkKey(session);
+          const outgoing: GarminStrengthPlanWorkout[] = [];
+          for (const { presetId, name, dates, exercises } of group) {
+            const current: unknown = await getWorkoutPresetById(
+              presetId,
+              userId,
+              client
+            );
+            const parsed = presetForGarminSchema.safeParse(current);
+            if (
+              !isOwnPreset(current, userId) ||
+              !parsed.success ||
+              parsed.data.name !== name ||
+              JSON.stringify(
+                toGarminStrengthExercises(parsed.data.exercises)
+              ) !== JSON.stringify(exercises)
+            ) {
+              throw Object.assign(
+                new Error('A preset changed during export. Retry the plan.'),
+                { status: 409 }
+              );
+            }
+            const linkedId = await readGarminPresetLink(
+              client,
+              userId,
+              presetId,
+              key
+            );
+            if (!linkedId)
+              await reserveGarminPresetName(
+                client,
+                userId,
+                presetId,
+                key,
+                name
+              );
+            const excludedIds = await otherGarminPresetWorkoutIds(
+              client,
+              userId,
+              presetId,
+              key
+            );
+            outgoing.push({
+              name,
+              dates,
+              exercises,
+              ...(linkedId ? { workout_id: linkedId } : {}),
+              ...(excludedIds.length
+                ? { excluded_workout_ids: excludedIds }
+                : {}),
+            });
+          }
+          const published = await garminConnectService.pushStrengthPlan(
+            userId,
+            outgoing,
+            session
+          );
+          if (session.abortedReason)
+            throw new GarminLinkChangedError(session.abortedReason);
+          if (published.length !== group.length)
+            throw new Error('Garmin returned an incomplete plan.');
+          for (const [index, result] of published.entries()) {
+            await saveGarminPresetLink(
+              client,
+              userId,
+              group[index].presetId,
+              key,
+              result.workoutId
+            );
+          }
+          return published;
+        }
       );
     } catch (error: unknown) {
       if (error instanceof GarminLinkChangedError && workouts.length > 0) {

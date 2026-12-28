@@ -1,3 +1,4 @@
+import { fetchExerciseById } from '../services/api/exerciseApi';
 import React, {
   useCallback,
   useEffect,
@@ -21,7 +22,9 @@ import Toast from 'react-native-toast-message';
 import Button from '../components/ui/Button';
 import StatusView from '../components/StatusView';
 import { useCSSVariable } from 'uniwind';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, useQuery } from '@tanstack/react-query';
+import { apiFetch } from '../services/api/apiClient';
+import { garminExerciseCatalogResponseSchema } from '@workspace/shared';
 import Icon from '../components/Icon';
 import SafeImage from '../components/SafeImage';
 import SegmentedControl from '../components/SegmentedControl';
@@ -76,7 +79,7 @@ type ExerciseSection = {
   data: Exercise[];
 };
 
-type TabKey = 'suggested' | 'search' | 'online';
+type TabKey = 'suggested' | 'search' | 'online' | 'garmin';
 
 const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
   navigation,
@@ -112,6 +115,21 @@ const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
     (s) => s.setExerciseSearchOwnershipFilter
   );
   const [searchText, setSearchText] = useState('');
+  const garminCatalog = useQuery({
+    queryKey: ['garminExerciseCatalog', profile?.id],
+    enabled: isConnected && activeTab === 'garmin',
+    queryFn: async () =>
+      garminExerciseCatalogResponseSchema.parse(
+        await apiFetch({
+          endpoint: '/api/integrations/garmin/exercise-catalog',
+          serviceName: 'Garmin API',
+          operation: 'load exercise catalog',
+        })
+      ),
+    staleTime: 300000,
+    retry: false,
+  });
+
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [importingExerciseId, setImportingExerciseId] = useState<string | null>(
     null
@@ -965,6 +983,69 @@ const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
         return renderSearchTab();
       case 'online':
         return renderOnlineTab();
+      case 'garmin':
+        if (garminCatalog.isLoading) return <StatusView loading />;
+        if (garminCatalog.isError || !isConnected)
+          return (
+            <StatusView
+              title={t('garminCatalog.unavailable', {
+                defaultValue: 'Garmin catalog unavailable',
+              })}
+            />
+          );
+        return (
+          <FlatList
+            data={(garminCatalog.data?.exercises ?? []).filter(
+              (entry) =>
+                entry.exercise &&
+                entry.name
+                  .toLowerCase()
+                  .includes(searchText.trim().toLowerCase())
+            )}
+            keyExtractor={(entry) => entry.category + ':' + entry.exercise}
+            keyboardShouldPersistTaps="handled"
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                className="px-4 py-4 border-b border-border-subtle"
+                disabled={importingExerciseId !== null}
+                onPress={async () => {
+                  if (importInFlightRef.current) return;
+                  importInFlightRef.current = true;
+                  setImportingExerciseId(item.exercise);
+                  try {
+                    const result = await apiFetch<{ id: string }>({
+                      endpoint:
+                        '/api/integrations/garmin/exercise-catalog/import',
+                      serviceName: 'Garmin API',
+                      operation: 'import exercise',
+                      method: 'POST',
+                      body: {
+                        category: item.category,
+                        exercise: item.exercise,
+                      },
+                    });
+                    const exercise = await fetchExerciseById(result.id);
+                    void queryClient.invalidateQueries({
+                      queryKey: suggestedExercisesQueryKey,
+                    });
+                    if (navigation.isFocused()) handleSelectExercise(exercise);
+                  } catch {
+                    Toast.show({
+                      type: 'error',
+                      text1: t('garminCatalog.importFailed', {
+                        defaultValue: 'Could not add Garmin exercise',
+                      }),
+                    });
+                  }
+                  importInFlightRef.current = false;
+                  setImportingExerciseId(null);
+                }}
+              >
+                <Text className="text-text-primary">{item.name}</Text>
+              </TouchableOpacity>
+            )}
+          />
+        );
     }
   };
 
@@ -987,6 +1068,10 @@ const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
       {
         key: 'online' as const,
         label: t('exerciseSearch.tabs.online', { defaultValue: 'Online' }),
+      },
+      {
+        key: 'garmin' as const,
+        label: t('garminCatalog.title', { defaultValue: 'Garmin' }),
       },
     ],
     [t, replaceFor]

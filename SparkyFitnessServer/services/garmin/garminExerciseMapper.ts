@@ -217,12 +217,31 @@ export function formatExerciseName(name: string): string {
  * Gets an existing exercise or creates a new one, ensuring name is Title Case
  * and handling potential duplicates from previous Garmin imports.
  */
+export function garminCatalogSourceId(
+  category: string,
+  exercise: string
+): string {
+  return `catalog:${category.toUpperCase()}:${exercise.toUpperCase()}`;
+}
+
 export async function getOrCreateGarminExercise(
   userId: string,
   rawName: string,
   rawCategory: unknown,
   source = 'garmin'
 ) {
+  if (
+    source === 'garmin' &&
+    typeof rawCategory === 'string' &&
+    typeof exerciseRepository.getExerciseBySourceAndSourceId === 'function'
+  ) {
+    const native = await exerciseRepository.getExerciseBySourceAndSourceId(
+      source,
+      garminCatalogSourceId(rawCategory, rawName),
+      userId
+    );
+    if (native) return native;
+  }
   const formattedName = formatExerciseName(rawName);
   const mappedCategory = mapGarminExerciseCategory(rawCategory);
   const { primary: primaryMuscles, secondary: secondaryMuscles } =

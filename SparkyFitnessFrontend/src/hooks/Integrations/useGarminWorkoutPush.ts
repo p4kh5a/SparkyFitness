@@ -123,10 +123,12 @@ export const usePushStrengthWorkoutToGarminMutation = () => {
     mutationFn: ({
       presetId,
       date,
+      updateOnly,
     }: {
       presetId: string | number;
       date: string;
-    }) => pushStrengthWorkoutToGarmin(presetId, date),
+      updateOnly?: boolean;
+    }) => pushStrengthWorkoutToGarmin(presetId, date, updateOnly),
     onSuccess: (result) => {
       toast({
         title: t('workoutPresetsManager.garminSent', 'Sent to Garmin Connect'),

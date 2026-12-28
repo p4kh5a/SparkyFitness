@@ -517,7 +517,7 @@ const WorkoutPresetDetailScreen: React.FC<WorkoutPresetDetailScreenProps> = ({
           })}
         </Button>
 
-        {garminLinked && exerciseCount > 0 && (
+        {garminLinked && !isOtherPersonsPreset && exerciseCount > 0 && (
           <Button
             variant="ghost"
             onPress={() =>
@@ -534,6 +534,27 @@ const WorkoutPresetDetailScreen: React.FC<WorkoutPresetDetailScreenProps> = ({
             {sendToGarmin.isPending
               ? t('garminPush.sending', { defaultValue: 'Sending…' })
               : t('garminPush.send', { defaultValue: 'Send to Garmin' })}
+          </Button>
+        )}
+
+        {garminLinked && !isOtherPersonsPreset && exerciseCount > 0 && (
+          <Button
+            variant="ghost"
+            onPress={() =>
+              sendToGarmin.mutate({
+                presetId: String(preset.id),
+                date: getTodayDate(),
+                updateOnly: true,
+              })
+            }
+            disabled={sendToGarmin.isPending || !isConnected}
+            className="mt-3"
+            textClassName="text-text-secondary font-medium"
+            testID="preset-update-linked-garmin"
+          >
+            {t('garminPush.updateLinked', {
+              defaultValue: 'Update linked Garmin workout (no calendar change)',
+            })}
           </Button>
         )}
 

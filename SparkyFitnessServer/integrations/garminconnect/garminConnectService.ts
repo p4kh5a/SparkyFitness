@@ -1,3 +1,4 @@
+import { buildGarminPresetLinkKey } from '../../models/garminPresetLinkRepository.js';
 import {
   getMockDataSource,
   isMockCaptureEnabled,
@@ -1120,6 +1121,7 @@ async function fetchGarminActivitiesAndWorkoutsChunk(
   activities: unknown[];
   workouts: unknown[];
   new_tokens?: GarminTokenPayload;
+  garminLinkKey?: string;
 }> {
   try {
     const result = await postGarminData<{
@@ -1132,6 +1134,27 @@ async function fetchGarminActivitiesAndWorkoutsChunk(
       activity_type: activityType,
       ...mockDataPayload(),
     });
+    // A verified identity from the response must agree with the current
+    // account before imported workout IDs may resolve local links.
+    let garminLinkKey: string | undefined;
+    if (result.new_tokens && !getMockDataSource()) {
+      const guid = extractGarminGuidFromRawTokens(
+        JSON.stringify(result.new_tokens)
+      );
+      if (guid) {
+        try {
+          const owner = await getOwnGarminProviderSnapshot(userId);
+          if (
+            owner?.hasVerifiedExternalUserId &&
+            owner.externalUserId === guid
+          ) {
+            garminLinkKey = buildGarminPresetLinkKey(owner.providerId, guid);
+          }
+        } catch (error) {
+          log('warn', 'Could not verify Garmin import link identity:', error);
+        }
+      }
+    }
     const activities = Array.isArray(result.activities)
       ? result.activities
       : [];
@@ -1141,6 +1164,7 @@ async function fetchGarminActivitiesAndWorkoutsChunk(
       activities: expandPersonalApiActivities(activities, userId),
       workouts: Array.isArray(result.workouts) ? result.workouts : [],
       new_tokens: result.new_tokens,
+      ...(garminLinkKey ? { garminLinkKey } : {}),
     };
   } catch (error: unknown) {
     const { detail, errorData } = formatGarminMicroserviceError(error);
@@ -1629,8 +1653,12 @@ async function pushStrengthWorkout(
   workout: {
     name: string;
     date: string;
+    workout_id?: string;
+    excluded_workout_ids?: string[];
+    update_only?: boolean;
     exercises: {
       name: string;
+      native_id?: string;
       sets: {
         reps: number | null;
         weight_kg: number | null;
@@ -1639,21 +1667,37 @@ async function pushStrengthWorkout(
         rest_mode?: 'manual' | 'off' | 'timed';
       }[];
     }[];
-  }
+  },
+  linkSession?: GarminLinkSession
 ): Promise<{ workoutId: number | string; unmatched: string[] }> {
   try {
-    const tokens = await getDecryptedGarminTokens(userId);
+    let snapshot = await resolvePinnedGarminSnapshot(userId, linkSession);
+    const { update_only, ...payload } = workout;
+    const body = () => ({
+      user_id: userId,
+      tokens: snapshot.tokens,
+      ...payload,
+    });
     const response = await postWithRetry<{
       workout_id?: number | string;
       unmatched?: string[];
       new_tokens?: GarminTokenPayload;
-    }>(`${GARMIN_MICROSERVICE_URL}/workouts/push_strength`, {
-      user_id: userId,
-      tokens,
-      ...workout,
-    });
+    }>(
+      `${GARMIN_MICROSERVICE_URL}/workouts/${update_only ? 'update_linked_strength' : 'push_strength'}`,
+      body(),
+      2,
+      async () => {
+        snapshot = await resolvePinnedGarminSnapshot(userId, linkSession);
+        return body();
+      }
+    );
     if (response.data.new_tokens) {
-      await saveRefreshedGarminTokens(userId, tokens, response.data.new_tokens);
+      await saveBatchRefreshedGarminTokens(
+        userId,
+        snapshot,
+        response.data.new_tokens,
+        linkSession
+      );
     }
     if (response.data.workout_id === undefined) {
       throw new Error('Garmin did not return a workout id.');
@@ -1663,6 +1707,7 @@ async function pushStrengthWorkout(
       unmatched: response.data.unmatched ?? [],
     };
   } catch (error: unknown) {
+    if (error instanceof GarminLinkChangedError) throw error;
     const { detail, errorData } = formatGarminMicroserviceError(error);
     log(
       'error',
@@ -1678,10 +1723,13 @@ async function pushStrengthWorkout(
 
 export interface GarminStrengthPlanWorkout {
   name: string;
+  workout_id?: string;
+  excluded_workout_ids?: string[];
   /** Every day (YYYY-MM-DD) the workout is scheduled on. */
   dates: string[];
   exercises: {
     name: string;
+    native_id?: string;
     sets: {
       reps: number | null;
       weight_kg: number | null;

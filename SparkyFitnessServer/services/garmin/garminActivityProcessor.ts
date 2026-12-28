@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { adoptUnlinkedSessionEntriesWithClient } from '../exerciseCalorieLinkService.js';
 import { log } from '../../config/logging.js';
 import { getClient } from '../../db/poolManager.js';
+import { findGarminLinkedPreset } from '../../models/garminPresetLinkRepository.js';
 import { describeError } from '../../utils/errors.js';
 import exerciseEntryRepository, {
   acquireExerciseEntrySyncLockWithClient,
@@ -54,6 +55,7 @@ type GarminExerciseSetDto = {
 
 type GarminActivityDto = {
   activityId?: number | string;
+  workoutId?: number | string;
   activityName?: string;
   startTimeLocal?: string;
   notes?: string;
@@ -101,6 +103,7 @@ type GarminWorkoutStepDto = {
 
 export type GarminWorkoutDefinitionDto = {
   workoutName?: string;
+  workoutId?: number | string;
   description?: string;
   workoutSegments?: Array<{ workoutSteps?: GarminWorkoutStepDto[] }>;
 };
@@ -381,7 +384,11 @@ async function attachSessionSummaryTelemetry(
 
 export async function processActivitiesAndWorkouts(
   userId: string,
-  data: { activities?: unknown[]; workouts?: unknown[] },
+  data: {
+    activities?: unknown[];
+    workouts?: unknown[];
+    garminLinkKey?: string;
+  },
   startDate: string,
   endDate: string,
   timezone = 'UTC'
@@ -431,7 +438,8 @@ export async function processActivitiesAndWorkouts(
             activityData as GarminSessionData,
             client,
             timezone,
-            writes
+            writes,
+            data.garminLinkKey
           );
         } else if (
           act.activity &&
@@ -516,7 +524,8 @@ export async function processActivitiesAndWorkouts(
       try {
         await processGarminWorkoutDefinition(
           userId,
-          workoutData as GarminWorkoutDefinitionDto
+          workoutData as GarminWorkoutDefinitionDto,
+          data.garminLinkKey
         );
         processedCount++;
       } catch (error) {
@@ -600,7 +609,8 @@ export async function processGarminWorkoutSession(
   sessionData: GarminSessionData,
   client: PoolClient,
   timezone = 'UTC',
-  writes?: GarminSyncWrites
+  writes?: GarminSyncWrites,
+  garminLinkKey?: string
 ) {
   const { activity, exercise_sets } = sessionData;
   const workoutName = activity.activityName || 'Garmin Workout Session';
@@ -623,11 +633,46 @@ export async function processGarminWorkoutSession(
     (desc) => desc.key === 'directTimestamp'
   );
 
-  let workoutPreset = await workoutPresetRepository.getWorkoutPresetByName(
-    userId,
-    workoutName
-  );
-  const isNewWorkoutPreset = !workoutPreset;
+  // A re-sync of an older activity must not create another preset just
+  // because the existing preset has since been renamed.
+  const prior =
+    activity.activityId !== null && activity.activityId !== undefined
+      ? await client.query<{
+          id: number;
+          user_id: string;
+          exercises: unknown[];
+        }>(
+          `SELECT p.id, p.user_id,
+        ARRAY(SELECT e.id FROM workout_preset_exercises e WHERE e.workout_preset_id = p.id) AS exercises
+       FROM exercise_preset_entries pe JOIN workout_presets p ON p.id = pe.workout_preset_id
+       WHERE pe.user_id = $1 AND p.user_id = $1 AND pe.source = $2 AND pe.source_id = $3
+       ORDER BY pe.created_at LIMIT 1`,
+          [userId, GARMIN_SOURCE, String(activity.activityId)]
+        )
+      : undefined;
+  const linked =
+    garminLinkKey &&
+    activity.workoutId !== null &&
+    activity.workoutId !== undefined
+      ? await findGarminLinkedPreset(
+          client,
+          userId,
+          garminLinkKey,
+          activity.workoutId
+        )
+      : undefined;
+  let workoutPreset =
+    prior?.rows?.[0] ??
+    linked ??
+    (await workoutPresetRepository.getWorkoutPresetByName(
+      userId,
+      workoutName,
+      undefined,
+      true
+    ));
+  const isNewWorkoutPreset =
+    !workoutPreset ||
+    (workoutPreset.user_id && workoutPreset.user_id !== userId);
   if (isNewWorkoutPreset) {
     workoutPreset = await workoutPresetRepository.createWorkoutPreset({
       user_id: userId,
@@ -637,6 +682,8 @@ export async function processGarminWorkoutSession(
       is_public: false,
     });
   }
+
+  const populatePreset = isNewWorkoutPreset || !workoutPreset.exercises?.length;
 
   const sessionFields = {
     workout_preset_id: workoutPreset.id,
@@ -1096,14 +1143,16 @@ export async function processGarminWorkoutSession(
         endMs: endTime ?? null,
       });
 
-      await workoutPresetRepository.addExerciseToWorkoutPreset(
-        userId,
-        workoutPreset.id,
-        exercise.id,
-        null,
-        sets,
-        exerciseSortOrder
-      );
+      if (populatePreset) {
+        await workoutPresetRepository.addExerciseToWorkoutPreset(
+          userId,
+          workoutPreset.id,
+          exercise.id,
+          null,
+          sets,
+          exerciseSortOrder
+        );
+      }
       exerciseSortOrder++;
     }
 
@@ -1148,18 +1197,44 @@ function hasNamedExerciseStep(workoutData: GarminWorkoutDefinitionDto) {
 
 export async function processGarminWorkoutDefinition(
   userId: string,
-  workoutData: GarminWorkoutDefinitionDto
+  workoutData: GarminWorkoutDefinitionDto,
+  garminLinkKey?: string
 ) {
   // Runs and other interval workouts (including the ones Sparky sends to
   // Garmin) have no named exercises, so importing them only left empty presets.
   if (!hasNamedExerciseStep(workoutData)) return;
+  if (
+    garminLinkKey &&
+    workoutData.workoutId !== null &&
+    workoutData.workoutId !== undefined
+  ) {
+    const client = await getClient(userId);
+    try {
+      if (
+        await findGarminLinkedPreset(
+          client,
+          userId,
+          garminLinkKey,
+          workoutData.workoutId
+        )
+      )
+        return;
+    } finally {
+      client.release();
+    }
+  }
   const workoutName = workoutData.workoutName || 'Garmin Workout Definition';
   const description =
     workoutData.description || `Workout definition from Garmin: ${workoutName}`;
   let workoutPreset = await workoutPresetRepository.getWorkoutPresetByName(
     userId,
-    workoutName
+    workoutName,
+    undefined,
+    true
   );
+  if (workoutPreset?.user_id && workoutPreset.user_id !== userId)
+    workoutPreset = null;
+  if (workoutPreset?.exercises?.length) return;
   if (!workoutPreset) {
     workoutPreset = await workoutPresetRepository.createWorkoutPreset({
       user_id: userId,

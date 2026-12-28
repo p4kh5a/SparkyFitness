@@ -15,6 +15,11 @@ import heartRateZoneService from '../services/heartRateZoneService.js';
 import { getRunProgram } from '../models/runProgramRepository.js';
 import { getWorkoutPresetById } from '../models/workoutPresetRepository.js';
 import {
+  readGarminPresetLink,
+  reserveGarminPresetName,
+  saveGarminPresetLink,
+} from '../models/garminPresetLinkRepository.js';
+import {
   getActiveWorkoutPlanForDate,
   getWorkoutPlanTemplateById,
 } from '../models/workoutPlanTemplateRepository.js';
@@ -40,6 +45,14 @@ vi.mock('../integrations/garminconnect/garminConnectService.js', async () => {
     default: {
       pushRunWorkout: vi.fn(),
       pushRunWeek: vi.fn(),
+      pinGarminLinkSession: vi.fn().mockResolvedValue({
+        pinned: {
+          providerId: 'provider',
+          externalUserId: 'account',
+          storedExternalUserId: 'account',
+          hasVerifiedExternalUserId: true,
+        },
+      }),
       pushStrengthWorkout: vi.fn(),
       pushStrengthPlan: vi.fn(),
     },
@@ -51,6 +64,19 @@ vi.mock('../models/workoutPlanTemplateRepository.js', () => ({
 }));
 vi.mock('../models/workoutPresetRepository.js', () => ({
   getWorkoutPresetById: vi.fn(),
+}));
+
+vi.mock('../utils/workoutPresetLocks.js', () => ({
+  withWorkoutPresetSessionLocks: vi.fn(async (_user, _ids, run) =>
+    run({ client: {}, heldLockKeys: [] })
+  ),
+}));
+vi.mock('../models/garminPresetLinkRepository.js', () => ({
+  garminPresetLinkKey: vi.fn().mockReturnValue('key'),
+  readGarminPresetLink: vi.fn(),
+  reserveGarminPresetName: vi.fn(),
+  saveGarminPresetLink: vi.fn(),
+  otherGarminPresetWorkoutIds: vi.fn().mockResolvedValue([]),
 }));
 
 const steps = [
@@ -453,29 +479,33 @@ describe('garmin strength push', () => {
       exercises: 1,
       unmatched: ['Mystery lift'],
     });
-    expect(garminConnectService.pushStrengthWorkout).toHaveBeenCalledWith('u', {
-      name: 'Push A',
-      date: '2026-12-05',
-      exercises: [
-        {
-          name: 'Bench Press',
-          sets: [
-            {
-              reps: 8,
-              weight_kg: 60,
-              duration_seconds: null,
-              rest_seconds: 120,
-            },
-            {
-              reps: 8,
-              weight_kg: 60,
-              duration_seconds: null,
-              rest_seconds: null,
-            },
-          ],
-        },
-      ],
-    });
+    expect(garminConnectService.pushStrengthWorkout).toHaveBeenCalledWith(
+      'u',
+      {
+        name: 'Push A',
+        date: '2026-12-05',
+        exercises: [
+          {
+            name: 'Bench Press',
+            sets: [
+              {
+                reps: 8,
+                weight_kg: 60,
+                duration_seconds: null,
+                rest_seconds: 120,
+              },
+              {
+                reps: 8,
+                weight_kg: 60,
+                duration_seconds: null,
+                rest_seconds: null,
+              },
+            ],
+          },
+        ],
+      },
+      expect.any(Object)
+    );
   });
 
   it.each(['manual', 'off'] as const)(
@@ -514,6 +544,37 @@ describe('garmin strength push', () => {
       ]);
     }
   );
+
+  it('updates a linked preset without touching the Garmin calendar', async () => {
+    vi.mocked(getWorkoutPresetById).mockResolvedValue(preset);
+    vi.mocked(readGarminPresetLink).mockResolvedValueOnce('9');
+    vi.mocked(garminConnectService.pushStrengthWorkout).mockResolvedValue({
+      workoutId: 9,
+      unmatched: [],
+    });
+    await pushPresetToGarmin('u', 12, '2026-12-05', true);
+    expect(garminConnectService.pushStrengthWorkout).toHaveBeenCalledWith(
+      'u',
+      expect.objectContaining({ workout_id: '9', update_only: true }),
+      expect.any(Object)
+    );
+    expect(reserveGarminPresetName).not.toHaveBeenCalled();
+    expect(saveGarminPresetLink).toHaveBeenCalledWith(
+      expect.any(Object),
+      'u',
+      12,
+      'key',
+      9
+    );
+  });
+
+  it('does not silently create an unlinked preset in update-only mode', async () => {
+    vi.mocked(getWorkoutPresetById).mockResolvedValue(preset);
+    await expect(
+      pushPresetToGarmin('u', 12, '2026-12-05', true)
+    ).rejects.toThrow('Send this preset');
+    expect(garminConnectService.pushStrengthWorkout).not.toHaveBeenCalled();
+  });
 
   it('reports a missing or empty workout without calling Garmin', async () => {
     vi.mocked(getWorkoutPresetById).mockResolvedValue(undefined);

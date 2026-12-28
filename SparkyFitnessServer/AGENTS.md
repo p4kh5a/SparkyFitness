@@ -23,6 +23,8 @@ If a task also touches `shared/`, the frontend, or the mobile app, read the rele
 
 ## Current Snapshot
 
+- Fork Garmin catalog selection and linked preset publication: `services/garmin/garminCatalogImport.ts`, `models/garminPresetLinkRepository.ts`, `services/garminWorkoutPushService.ts`. Review preserves history; see `../docker/CUSTOM_BUILDS.md`.
+
 - A water container links to a food (#2115) or a saved meal (#2898), never both; `upsertWaterIntake` logs either, and `services/savedMealLogger.ts` is the one-press meal log shared with action tags.
 - Owner-only Mealie ingredient import previews, reviewed food mappings, ordinary meal snapshots and explicit source nutrition sync use `/api/v2/recipe-imports`.
 

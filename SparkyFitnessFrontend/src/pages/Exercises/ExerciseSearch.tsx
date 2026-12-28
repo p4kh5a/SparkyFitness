@@ -1,4 +1,6 @@
+import { useGarminCatalog } from '@/hooks/Integrations/useGarminCatalog';
 import { useMemo, useState } from 'react';
+import { useToast } from '@/hooks/use-toast';
 import { useGarminExerciseMatches } from '@/hooks/Integrations/useGarminExerciseMatches';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
@@ -109,6 +111,15 @@ const ExerciseSearch = ({
   });
 
   const { user } = useAuth();
+  const [garminCatalogOpen, setGarminCatalogOpen] = useState(false);
+  const { catalog, importer } = useGarminCatalog(user?.id, garminCatalogOpen);
+  const { toast } = useToast();
+  const catalogResults = (catalog.data?.exercises ?? []).filter(
+    (entry) =>
+      entry.exercise &&
+      entry.name.toLowerCase().includes(searchTerm.trim().toLowerCase())
+  );
+
   const [ownershipFilter, setOwnershipFilter] = useState<
     'all' | 'mine' | 'family' | 'public'
   >('all');
@@ -278,89 +289,146 @@ const ExerciseSearch = ({
         </Button>
       </div>
 
-      {/* Equipment filter chips */}
-      {availableEquipment.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {availableEquipment.map((eq) => (
-            <button
-              key={eq}
-              onClick={() => handleEquipmentToggle(eq)}
-              className={`text-xs px-2.5 py-1 rounded-full border font-medium transition-colors capitalize
+      <Button
+        variant="outline"
+        type="button"
+        onClick={() => setGarminCatalogOpen((open) => !open)}
+      >
+        {garminCatalogOpen
+          ? t('garminCatalog.backToLibrary', 'Back to exercise library')
+          : t('garminCatalog.title', 'Garmin exercise catalog')}
+      </Button>
+      {garminCatalogOpen && (
+        <section className="space-y-2 max-h-80 overflow-y-auto">
+          {catalog.isLoading && <p>{t('common.loading', 'Loading…')}</p>}
+          {catalog.isError && (
+            <p>
+              {t('garminCatalog.unavailable', 'Garmin catalog unavailable')}
+            </p>
+          )}
+          {catalogResults.map((entry) => (
+            <div
+              key={entry.category + ':' + entry.exercise}
+              className="flex items-center justify-between gap-2 rounded-md border p-2"
+            >
+              <span>{entry.name}</span>
+              <Button
+                size="sm"
+                type="button"
+                disabled={importer.isPending}
+                onClick={async () => {
+                  try {
+                    const exercise = await importer.mutateAsync(entry);
+                    onExerciseSelect(exercise, 'internal');
+                  } catch {
+                    toast({
+                      variant: 'destructive',
+                      title: t(
+                        'garminCatalog.importFailed',
+                        'Could not add Garmin exercise'
+                      ),
+                    });
+                  }
+                }}
+              >
+                {t('exercise.exerciseSearch.selectButton', 'Select')}
+              </Button>
+            </div>
+          ))}
+        </section>
+      )}
+      {!garminCatalogOpen && (
+        <>
+          {/* Equipment filter chips */}
+          {availableEquipment.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {availableEquipment.map((eq) => (
+                <button
+                  key={eq}
+                  onClick={() => handleEquipmentToggle(eq)}
+                  className={`text-xs px-2.5 py-1 rounded-full border font-medium transition-colors capitalize
                 ${
                   equipmentFilter.includes(eq)
                     ? 'bg-blue-600 border-blue-600 text-white'
                     : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:border-blue-400 hover:text-blue-600'
                 }`}
-            >
-              {localizeEquipment(t, eq)}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Body map */}
-      <BodyMapFilter
-        selectedMuscles={muscleGroupFilter}
-        onMuscleToggle={handleMuscleToggle}
-        availableMuscleGroups={availableMuscleGroups}
-      />
-
-      {/* Loading state */}
-      {loading && (
-        <div className="flex items-center justify-center gap-2 py-6 text-sm text-gray-400">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>{t('exercise.exerciseSearch.searching', 'Searching…')}</span>
-        </div>
-      )}
-
-      {/* Recent exercises */}
-      {showRecent && (
-        <section className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-gray-400 dark:text-gray-500 px-0.5">
-            <Clock className="w-3 h-3" />
-            {t('exercise.exerciseSearch.recent', 'Recent')}
-          </div>
-          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
-            {renderExerciseList(filteredRecentExercises, 'internal')}
-          </div>
-        </section>
-      )}
-
-      {/* Top exercises */}
-      {showTop && (
-        <section className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-gray-400 dark:text-gray-500 px-0.5">
-            <TrendingUp className="w-3 h-3" />
-            {t('exercise.exerciseSearch.popular', 'Most Used')}
-          </div>
-          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
-            {renderExerciseList(filteredTopExercises, 'internal')}
-          </div>
-        </section>
-      )}
-
-      {/* Internal search results */}
-      {showInternalResults && (
-        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
-          {filteredExercises.length > 0 ? (
-            renderExerciseList(filteredExercises, 'internal')
-          ) : (
-            <p className="text-sm text-center text-gray-400 py-6">
-              {t('exercise.exerciseSearch.noResults', 'No exercises found.')}
-            </p>
+                >
+                  {localizeEquipment(t, eq)}
+                </button>
+              ))}
+            </div>
           )}
-        </div>
-      )}
 
-      {/* External search results */}
-      {showExternalResults && (
-        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
-          {renderExerciseList(
-            exercises,
-            'external',
-            selectedProviderType !== 'nutritionix'
+          {/* Body map */}
+          <BodyMapFilter
+            selectedMuscles={muscleGroupFilter}
+            onMuscleToggle={handleMuscleToggle}
+            availableMuscleGroups={availableMuscleGroups}
+          />
+
+          {/* Loading state */}
+          {loading && (
+            <div className="flex items-center justify-center gap-2 py-6 text-sm text-gray-400">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>
+                {t('exercise.exerciseSearch.searching', 'Searching…')}
+              </span>
+            </div>
           )}
-        </div>
+
+          {/* Recent exercises */}
+          {showRecent && (
+            <section className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-gray-400 dark:text-gray-500 px-0.5">
+                <Clock className="w-3 h-3" />
+                {t('exercise.exerciseSearch.recent', 'Recent')}
+              </div>
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                {renderExerciseList(filteredRecentExercises, 'internal')}
+              </div>
+            </section>
+          )}
+
+          {/* Top exercises */}
+          {showTop && (
+            <section className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-gray-400 dark:text-gray-500 px-0.5">
+                <TrendingUp className="w-3 h-3" />
+                {t('exercise.exerciseSearch.popular', 'Most Used')}
+              </div>
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                {renderExerciseList(filteredTopExercises, 'internal')}
+              </div>
+            </section>
+          )}
+
+          {/* Internal search results */}
+          {showInternalResults && (
+            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+              {filteredExercises.length > 0 ? (
+                renderExerciseList(filteredExercises, 'internal')
+              ) : (
+                <p className="text-sm text-center text-gray-400 py-6">
+                  {t(
+                    'exercise.exerciseSearch.noResults',
+                    'No exercises found.'
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* External search results */}
+          {showExternalResults && (
+            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+              {renderExerciseList(
+                exercises,
+                'external',
+                selectedProviderType !== 'nutritionix'
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

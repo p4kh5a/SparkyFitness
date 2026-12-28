@@ -318,7 +318,8 @@ async function createWorkoutPreset(
 async function getWorkoutPresetByName(
   userId: string,
   name: string,
-  existingClient?: PoolClient
+  existingClient?: PoolClient,
+  ownExactOnly = false
 ) {
   const client: PoolClient = existingClient ?? (await getClient(userId));
   try {
@@ -381,15 +382,15 @@ async function getWorkoutPresetByName(
           ), '[]'::json
         ) AS exercises
       FROM workout_presets wp
-      WHERE wp.name ILIKE $2
+      WHERE (CASE WHEN $3::boolean THEN lower(wp.name) = lower($2) ELSE wp.name ILIKE $2 END)
         AND (
           wp.user_id = $1
-          OR public.has_family_access(wp.user_id, 'can_view_exercise_library')
+          OR (NOT $3::boolean AND public.has_family_access(wp.user_id, 'can_view_exercise_library'))
         )
       GROUP BY wp.id
       ORDER BY (wp.user_id = $1) DESC, wp.id ASC
       LIMIT 1`,
-      [userId, name]
+      [userId, name, ownExactOnly]
     );
     return result.rows[0]
       ? { ...parsePresetExerciseEquipment(result.rows[0]), isNew: false }
@@ -517,6 +518,7 @@ async function getWorkoutPresetById(
                 (SELECT json_build_object('id', gm.id, 'name', gm.name, 'label', gm.label, 'brand', gm.brand, 'notes', gm.notes, 'image_url', gm.image_url, 'weight_stack', gm.weight_stack)
                    FROM gym_machines gm WHERE gm.id = wpe.machine_id) AS machine,
                 e.name as exercise_name,
+                CASE WHEN e.source = 'garmin' AND e.source_id LIKE 'catalog:%' THEN e.source_id END AS garmin_native_id,
                 e.category as category,
                 e.modality as modality,
                 e.load_convention as load_convention,
@@ -568,6 +570,19 @@ async function updateWorkoutPreset(
     // lock while it recounts and reads a preset for one assignment-day. Fail
     // fast instead of pinning this connection for the whole generation run.
     await acquireWorkoutPresetTransactionLock(client, presetId);
+    if (updateData.expected_updated_at !== undefined) {
+      const current = await client.query(
+        `SELECT id FROM workout_presets WHERE id = $1 AND user_id = $2
+         AND date_trunc('milliseconds', updated_at) = $3::timestamptz`,
+        [presetId, userId, updateData.expected_updated_at]
+      );
+      if (!current.rows.length) {
+        throw Object.assign(
+          new Error('The preset changed. Reopen the review and try again.'),
+          { status: 409 }
+        );
+      }
+    }
     const result = await client.query(
       `UPDATE workout_presets SET
         name = COALESCE($1, name),

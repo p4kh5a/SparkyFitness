@@ -64,6 +64,9 @@ import {
   armWatchForActiveSession,
 } from '../hooks/useStartLiveWorkout';
 import { getWorkout, updateWorkout } from '../services/api/exerciseApi';
+import { getWorkoutPresetById } from '../services/api/workoutPresetsApi';
+import { useProfile } from '../hooks/useProfile';
+import { fetchGarminExerciseMatches } from '../hooks/useGarminExerciseMatches';
 import { ApiError } from '../services/api/errors';
 import { invalidateExerciseCache } from '../hooks/invalidateExerciseCache';
 
@@ -116,6 +119,7 @@ import type {
 } from '@workspace/shared';
 import {
   canEditGroupedWorkout,
+  reviewGarminPreset,
   entryCaloriesCounted,
   formatWorkoutAsText,
   canOpenWorkoutLink,
@@ -706,6 +710,49 @@ const WorkoutDetailScreen: React.FC<Props> = ({ navigation, route }) => {
     startHereAtMenuTarget,
     t,
   ]);
+
+  const { profile } = useProfile();
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const reviewExistingPreset = async () => {
+    if (session.workout_preset_id == null || reviewLoading) return;
+    setReviewLoading(true);
+    try {
+      const preset = await getWorkoutPresetById(session.workout_preset_id);
+      if (preset.user_id !== profile?.id)
+        throw new Error('Preset is not owned by this account.');
+      const matches = await fetchGarminExerciseMatches([
+        ...preset.exercises.map((exercise) => exercise.exercise_name ?? ''),
+        ...session.exercises.map(
+          (exercise) => exercise.exercise_snapshot?.name ?? ''
+        ),
+      ]).catch(() => []);
+      const review = reviewGarminPreset(preset, session, matches);
+      if (!review.matched) throw new Error('No matching exercises.');
+      if (review.unmatched) {
+        Toast.show({
+          type: 'info',
+          text1: t('garminPush.reviewUnmatched', {
+            defaultValue: 'Some exercises did not match; review them manually.',
+          }),
+        });
+      }
+      navigation.navigate('WorkoutPresetForm', {
+        mode: 'edit-preset',
+        preset: review.preset,
+        returnKey: route.key,
+        reviewGarmin: true,
+      });
+    } catch {
+      Toast.show({
+        type: 'error',
+        text1: t('garminPush.reviewFailed', {
+          defaultValue: 'Could not prepare the linked preset for review.',
+        }),
+      });
+    } finally {
+      setReviewLoading(false);
+    }
+  };
 
   // "Save as preset": review-and-save through the preset create form,
   // prefilled from this session. Not gated on canEdit — templating a synced
@@ -1379,6 +1426,21 @@ const WorkoutDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             <HeartRateZones zones={heartRateZones} />
           </View>
         ) : null}
+
+        {!isEditing &&
+          session.source === 'garmin' &&
+          session.workout_preset_id != null && (
+            <Button
+              variant="ghost"
+              className="mt-4"
+              disabled={reviewLoading}
+              onPress={() => void reviewExistingPreset()}
+            >
+              {t('garminPush.reviewPreset', {
+                defaultValue: 'Review and update existing preset',
+              })}
+            </Button>
+          )}
 
         {/* Start / Resume Workout button. Partial and unfinished live
             sessions resume the same diary entry instead of starting a new

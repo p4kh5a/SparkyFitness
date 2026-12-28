@@ -129,8 +129,18 @@ async def _publish_workout_unlocked(
     workout: dict[str, Any],
     day: str,
     call: AsyncGarminCall,
+    linked_id: int | str | None = None,
+    excluded_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    existing = await find_workout_id(garmin, workout["workoutName"], call)
+    if linked_id is not None:
+        linked = await call(garmin.get_workout_by_id, linked_id)
+        if not isinstance(linked, dict) or not _same_workout(linked, linked_id):
+            raise ValueError("The linked Garmin workout was not found.")
+        existing = linked_id
+    else:
+        existing = await find_workout_id(garmin, workout["workoutName"], call)
+    if existing is not None and str(existing) in {str(value) for value in (excluded_ids or [])}:
+        raise ValueError("This Garmin workout is already linked to another preset.")
     if existing is not None:
         await call(
             garmin.update_workout, existing, {**workout, "workoutId": existing}
@@ -183,10 +193,12 @@ async def publish_workout(
     day: str,
     call: AsyncGarminCall,
     lock_key: str | None = None,
+    linked_id: int | str | None = None,
+    excluded_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """Create or replace the workout and schedule it on `day`, yielding slots between Garmin API calls."""
     async with _workout_publish_lock(lock_key or str(workout["workoutName"])):
-        return await _publish_workout_unlocked(garmin, workout, day, call)
+        return await _publish_workout_unlocked(garmin, workout, day, call, linked_id, excluded_ids)
 
 
 async def publish_workout_on_days(
@@ -195,6 +207,8 @@ async def publish_workout_on_days(
     days: list[str],
     call: AsyncGarminCall,
     lock_key: str | None = None,
+    linked_id: int | str | None = None,
+    excluded_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """Create or replace the workout once and schedule it on each of `days`.
 
@@ -206,7 +220,7 @@ async def publish_workout_on_days(
     if not days:
         raise ValueError("No days to schedule the workout on.")
     async with _workout_publish_lock(lock_key or str(workout["workoutName"])):
-        first = await _publish_workout_unlocked(garmin, workout, days[0], call)
+        first = await _publish_workout_unlocked(garmin, workout, days[0], call, linked_id, excluded_ids)
         workout_id = first["workout_id"]
         scheduled = [days[0]] if not first["already_scheduled"] else []
         if len(days) > 1:

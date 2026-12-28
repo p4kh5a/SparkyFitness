@@ -63,6 +63,7 @@ export interface WorkoutPreset {
   time_cap_seconds?: number | null;
   created_at?: string;
   updated_at?: string;
+  expected_updated_at?: string;
   exercises: WorkoutPresetExercise[];
 }
 

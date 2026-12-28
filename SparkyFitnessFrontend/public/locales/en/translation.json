@@ -2099,7 +2099,8 @@
     "presets": "presets",
     "startWorkout": "Start Workout",
     "emptyPresetError": "Cannot start or log a workout preset with no exercises.",
-    "stats": "Stats"
+    "stats": "Stats",
+    "updateGarmin": "Update linked Garmin workout (no calendar change)"
   },
   "workoutPlansManager": {
     "garminError": "Could not send the plan to Garmin Connect.",
@@ -15403,5 +15404,16 @@
     "default": "Use set rest times",
     "manual": "Until LAP button",
     "off": "No rest"
+  },
+  "garminPush": {
+    "reviewPreset": "Review and update existing preset",
+    "reviewUnmatched": "Some exercises did not match; review them manually.",
+    "reviewFailed": "Could not prepare the linked preset for review."
+  },
+  "garminCatalog": {
+    "title": "Garmin exercise catalog",
+    "unavailable": "Garmin catalog unavailable",
+    "importFailed": "Could not add Garmin exercise",
+    "backToLibrary": "Back to exercise library"
   }
 }

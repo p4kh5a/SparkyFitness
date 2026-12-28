@@ -2675,7 +2675,9 @@ async def push_strength_workout(request_data: PushStrengthWorkoutRequest):
             workout,
             request_data.date,
             safe_garmin_workout_call,
-            lock_key=f"{request_data.user_id}:{workout['workoutName']}",
+            lock_key=f"{request_data.user_id}:strength",
+            linked_id=request_data.workout_id,
+            excluded_ids=request_data.excluded_workout_ids,
         )
         return {
             "status": "success",
@@ -2711,7 +2713,7 @@ async def update_linked_strength_workout(request_data: UpdateLinkedStrengthWorko
         await safe_garmin_workout_call(garmin.login, request_data.tokens)
         result = await update_linked_workout(
             garmin, workout, request_data.workout_id, safe_garmin_workout_call,
-            lock_key=f"{request_data.user_id}:workout:{request_data.workout_id}",
+            lock_key=f"{request_data.user_id}:strength",
         )
         return {
             "status": "success",
@@ -2780,14 +2782,18 @@ async def push_strength_plan(request_data: PushStrengthPlanRequest):
         garmin = Garmin(is_cn=IS_CN)
         await safe_garmin_workout_call(garmin.login, request_data.tokens)
         results = []
+        sent_ids = []
         for item, workout, unmatched in built:
             published = await publish_workout_on_days(
                 garmin,
                 workout,
                 item.dates,
                 safe_garmin_workout_call,
-                lock_key=f"{request_data.user_id}:{workout['workoutName']}",
+                lock_key=f"{request_data.user_id}:strength",
+                linked_id=item.workout_id,
+                excluded_ids=[*item.excluded_workout_ids, *sent_ids],
             )
+            sent_ids.append(published["workout_id"])
             results.append({"name": item.name, **published, "unmatched": unmatched})
         return {
             "status": "success",

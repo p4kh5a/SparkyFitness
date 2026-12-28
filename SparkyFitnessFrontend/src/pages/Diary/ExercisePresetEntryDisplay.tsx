@@ -4,6 +4,11 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { useUpdateWorkoutPresetMutation } from '@/hooks/Exercises/useWorkoutPresets';
+import WorkoutPresetForm from '@/pages/Exercises/WorkoutPresetForm';
+import type { WorkoutPreset } from '@/types/workout';
+import { fetchGarminPresetReview } from '@/hooks/Integrations/useGarminCatalog';
+import { useToast } from '@/hooks/use-toast';
 import {
   Tooltip,
   TooltipContent,
@@ -129,10 +134,42 @@ const ExercisePresetEntryDisplay: React.FC<ExercisePresetEntryDisplayProps> = ({
   const [isExpanded, setIsExpanded] = useState(false);
   // The feedback panel autosaves, so only people who can write the diary
   // get it (#1560); report-only viewers can't save and don't see it here.
-  const { hasWritePermission, activeUserId } = useActiveUser();
+  const { hasWritePermission, activeUserId, isActingOnBehalf } =
+    useActiveUser();
   const canGiveFeedback = hasWritePermission('diary');
   const navigate = useNavigate();
   const { mutateAsync: updatePresetSession } = useUpdatePresetSessionMutation();
+  const { mutateAsync: updateGarminPreset } = useUpdateWorkoutPresetMutation();
+  const [reviewPreset, setReviewPreset] = useState<WorkoutPreset | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const { toast: reviewToast } = useToast();
+  const openGarminReview = async () => {
+    if (presetEntry.workout_preset_id == null || reviewLoading) return;
+    setReviewLoading(true);
+    try {
+      const review = await fetchGarminPresetReview(presetEntry, currentUserId);
+      if (!review.matched) throw new Error('No matching exercises.');
+      if (review.unmatched)
+        reviewToast({
+          title: t(
+            'garminPush.reviewUnmatched',
+            'Some exercises did not match; review them manually.'
+          ),
+        });
+      setReviewPreset(review.preset);
+    } catch {
+      reviewToast({
+        variant: 'destructive',
+        title: t(
+          'garminPush.reviewFailed',
+          'Could not prepare the linked preset for review.'
+        ),
+      });
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
   const [isResuming, setIsResuming] = useState(false);
   // Who the page belongs to now, and whether it is still on screen: a reopen
   // that answers after another account or profile took over, or after the
@@ -615,6 +652,44 @@ const ExercisePresetEntryDisplay: React.FC<ExercisePresetEntryDisplayProps> = ({
               </Tooltip>
             </TooltipProvider>
           </div>
+
+          {presetEntry.source === 'garmin' &&
+            presetEntry.workout_preset_id != null &&
+            canGiveFeedback &&
+            !isActingOnBehalf &&
+            currentUserId === activeUserId && (
+              <div className="px-4 pb-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={reviewLoading}
+                  onClick={() => void openGarminReview()}
+                >
+                  {t(
+                    'garminPush.reviewPreset',
+                    'Review and update existing preset'
+                  )}
+                </Button>
+              </div>
+            )}
+          {reviewPreset && (
+            <WorkoutPresetForm
+              isOpen
+              initialPreset={reviewPreset}
+              onClose={() => setReviewPreset(null)}
+              onSave={(data) => {
+                void updateGarminPreset({
+                  id: String(reviewPreset.id),
+                  data: {
+                    ...data,
+                    expected_updated_at: reviewPreset.updated_at,
+                  },
+                })
+                  .then(() => setReviewPreset(null))
+                  .catch(() => undefined);
+              }}
+            />
+          )}
 
           {/* Description / notes / gym */}
           {(presetEntry.description ||

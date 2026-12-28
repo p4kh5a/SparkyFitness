@@ -121,8 +121,15 @@ export function useSendPresetToGarmin() {
   const { t } = useTranslation();
   const failed = useSendFailedToast();
   return useMutation({
-    mutationFn: ({ presetId, date }: { presetId: string; date: string }) =>
-      pushStrengthWorkoutToGarmin(presetId, date),
+    mutationFn: ({
+      presetId,
+      date,
+      updateOnly,
+    }: {
+      presetId: string;
+      date: string;
+      updateOnly?: boolean;
+    }) => pushStrengthWorkoutToGarmin(presetId, date, updateOnly),
     onSuccess: (result) => {
       Toast.show({
         type: 'success',

@@ -44,3 +44,57 @@ The signed APK and SHA-256 checksum are uploaded as a 30-day Actions artifact.
   with external sign-in/deep links.
 - No APK is attached to an official SparkyFitness release, and no APK is sent
   to Google Play by these workflows.
+
+## Garmin strength workflow
+
+- Search your library as usual to see exact, normalized, approximate or
+  unmatched Garmin catalog compatibility. In the Garmin catalog tab, search
+  the installed SDK's native exercise names and select only the ones you need.
+  Selection imports or reuses one library exercise, not the entire catalog;
+  native imports carry the SDK category/exercise identity.
+- In the preset editor, set each exercise's Garmin rest override to LAP
+  (manual) or Off; leaving it unset retains the existing numeric rest.
+- Use Send to Garmin once. For a uniquely named existing Garmin workout the
+  initial send adopts that workout, otherwise it creates one and schedules
+  it. Subsequent sends use the stored Garmin workout ID, including after a
+  rename. Use Update linked Garmin workout to update it without changing the
+  calendar. The Garmin account must have a verified identity. An ambiguous
+  name, missing linked workout, or changed account is refused rather than
+  uploading a fallback.
+- After Garmin Connect receives the activity from the watch and Sparky syncs
+  it, open the workout from the diary (web) or workout history (Android).
+  Review and update existing preset preloads measured repetitions and weight
+  for matched exercises; it does not edit the diary. Review and save the
+  proposed template, then use Update linked Garmin workout. Unmatched or
+  unperformed exercises stay in the template. An omitted or zero Garmin
+  weight is not allowed to erase a planned nonzero load.
+- The Garmin exercise catalog is the complete catalog bundled in the pinned
+  Python SDK, not a live Garmin Connect or individual-watch catalog. Actual
+  watch synchronization and manual LAP behavior need a device acceptance test.
+- If an initial send timed out, retry under the same preset name before
+  renaming it. The server records the name before attempting the write.
+  A deleted or differently linked Garmin workout is not recreated silently.
+
+## Deployment and rollback
+
+From the existing Docker Compose directory, keep the current .env, compose,
+database container and named volumes. Before changing images, make an
+access-controlled database backup and verify that it is readable:
+
+```sh
+umask 077
+mkdir -p backups
+stamp=$(date +%Y%m%d-%H%M%S)
+docker compose exec -T sparkyfitness-db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "backups/sparkyfitness-$stamp.dump"
+test -s "backups/sparkyfitness-$stamp.dump"
+docker compose exec -T sparkyfitness-db pg_restore -l < "backups/sparkyfitness-$stamp.dump" >/dev/null
+docker compose images > "backups/images-$stamp.txt"
+```
+
+Use the override and tested commit tag as above. Check `docker compose ps`,
+server logs, and the health endpoint before using the applications. To roll
+back images, use the previous tested commit tag in the same override and
+run pull/up again. The new migrations only add nullable fields and indexes;
+they do not delete the diary. Do not run `down -v`. Keep the backup for a
+database recovery if one is needed; do not restore it merely to roll back
+images, as that would lose workouts recorded after it was made.

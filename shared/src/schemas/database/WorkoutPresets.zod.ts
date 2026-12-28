@@ -19,6 +19,10 @@ export const workoutPresetsSchema = z.object({
   // Keep on regen. #1936: interval / WOD workout formats.
   workout_format: z.string().default('standard'),
   time_cap_seconds: z.number().int().nullable().optional(),
+  // Fork: server-managed Garmin publication metadata; never accepted from clients.
+  garmin_link_key: z.string().nullable().optional(),
+  garmin_workout_id: z.string().nullable().optional(),
+  garmin_pending_name: z.string().nullable().optional(),
   created_at: z.date().nullable(),
   updated_at: z.date().nullable(),
 });
@@ -32,6 +36,10 @@ export const workoutPresetsInitializerSchema = z.object({
   // Manually added. #1936: interval / WOD workout formats.
   workout_format: z.string().optional().default('standard'),
   time_cap_seconds: z.number().int().optional().nullable(),
+  // Fork: server-managed Garmin publication metadata; never accepted from clients.
+  garmin_link_key: z.string().nullable().optional(),
+  garmin_workout_id: z.string().nullable().optional(),
+  garmin_pending_name: z.string().nullable().optional(),
   created_at: z.date().optional().nullable(),
   updated_at: z.date().optional().nullable(),
 });
@@ -45,6 +53,10 @@ export const workoutPresetsMutatorSchema = z.object({
   // Manually added. #1936: interval / WOD workout formats.
   workout_format: z.string().optional(),
   time_cap_seconds: z.number().int().optional().nullable(),
+  // Fork: server-managed Garmin publication metadata; never accepted from clients.
+  garmin_link_key: z.string().nullable().optional(),
+  garmin_workout_id: z.string().nullable().optional(),
+  garmin_pending_name: z.string().nullable().optional(),
   created_at: z.date().optional().nullable(),
   updated_at: z.date().optional().nullable(),
 });

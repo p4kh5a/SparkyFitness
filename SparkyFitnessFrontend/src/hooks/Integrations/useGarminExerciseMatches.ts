@@ -7,6 +7,17 @@ import {
   garminExerciseMatchesResponseSchema,
 } from '@workspace/shared';
 
+export function fetchGarminExerciseMatches(matchNames: string[]) {
+  return lookupGarminExerciseMatches(matchNames, async (batch) =>
+    garminExerciseMatchesResponseSchema.parse(
+      await apiCall('/integrations/garmin/exercise-matches', {
+        method: 'POST',
+        body: JSON.stringify({ names: batch }),
+      })
+    )
+  );
+}
+
 export function useGarminExerciseMatches(
   names: string[],
   userId: string | undefined
@@ -14,15 +25,7 @@ export function useGarminExerciseMatches(
   const matchNames = garminMatchNames(names);
   const { data } = useQuery({
     queryKey: ['garminExerciseMatches', userId, matchNames],
-    queryFn: () =>
-      lookupGarminExerciseMatches(matchNames, async (batch) =>
-        garminExerciseMatchesResponseSchema.parse(
-          await apiCall('/integrations/garmin/exercise-matches', {
-            method: 'POST',
-            body: JSON.stringify({ names: batch }),
-          })
-        )
-      ),
+    queryFn: () => fetchGarminExerciseMatches(matchNames),
     enabled: Boolean(userId) && matchNames.length > 0,
     retry: false,
     staleTime: 5 * 60 * 1000,

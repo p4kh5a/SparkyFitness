@@ -312,6 +312,7 @@ export const workoutPresetCreateRequestSchema = z
 export const workoutPresetUpdateRequestSchema = z
   .object({
     name: z.string().min(1).optional(),
+    expected_updated_at: z.iso.datetime({ offset: true }).optional(),
     description: z.string().nullable().optional(),
     is_public: z.boolean().optional(),
     workout_format: workoutFormatSchema.optional(),

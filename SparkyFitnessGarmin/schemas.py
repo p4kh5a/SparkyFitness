@@ -152,6 +152,7 @@ class StrengthSet(BaseModel):
 
 class StrengthExercise(BaseModel):
     name: str = Field(max_length=200)
+    native_id: str | None = Field(default=None, max_length=450)
     sets: list[StrengthSet] = Field(default=[], max_length=MAX_SETS)
 
 
@@ -160,6 +161,8 @@ class PushStrengthWorkoutRequest(BaseModel):
     tokens: str
     name: str = Field(max_length=255)
     date: str  # YYYY-MM-DD, the day to schedule it on
+    workout_id: int | None = Field(default=None, gt=0)
+    excluded_workout_ids: list[int] = Field(default=[], max_length=500)
     exercises: list[StrengthExercise] = Field(max_length=MAX_EXERCISES)
 
 
@@ -174,6 +177,8 @@ class UpdateLinkedStrengthWorkoutRequest(BaseModel):
 class StrengthPlanItem(BaseModel):
     name: str = Field(max_length=255)
     dates: list[str] = Field(max_length=120)  # YYYY-MM-DD, every day to schedule it on
+    workout_id: int | None = Field(default=None, gt=0)
+    excluded_workout_ids: list[int] = Field(default=[], max_length=500)
     exercises: list[StrengthExercise] = Field(max_length=MAX_EXERCISES)
 
 

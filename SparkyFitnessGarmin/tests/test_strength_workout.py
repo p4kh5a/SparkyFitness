@@ -63,6 +63,20 @@ class BuildStrengthWorkoutTests(unittest.TestCase):
         self.assertEqual(rest["endConditionValue"], 120.0)
         self.assertEqual(workout["sportType"]["sportTypeKey"], "strength_training")
 
+    def test_explicit_native_id_survives_rename(self):
+        workout, unmatched = build_strength_workout(
+            "Push A", [{"name": "My gym exercise", "native_id": "catalog:BANDED_EXERCISES:AB_TWIST",
+                        "sets": [{"reps": 8, "weight_kg": 20}]}]
+        )
+        self.assertEqual(unmatched, [])
+        self.assertEqual(steps_of(workout)[0]["category"], "BANDED_EXERCISES")
+        self.assertEqual(steps_of(workout)[0]["exerciseName"], "AB_TWIST")
+
+    def test_unknown_native_id_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "no longer in catalog"):
+            build_strength_workout("Push A", [{"name": "Bench Press",
+                "native_id": "catalog:FAKE:FAKE", "sets": [{"reps": 8}]}])
+
     def test_different_sets_stay_separate_and_the_last_has_no_rest(self):
         workout, _ = build_strength_workout(
             "Ramp",

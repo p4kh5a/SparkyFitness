@@ -828,11 +828,15 @@ const EditPresetMode: React.FC<EditPresetModeProps> = ({
       state,
       initialPreset: preset,
       initialDescription: initialDescriptionRef.current,
-      exercisesModified: exercisesModifiedRef.current,
+      exercisesModified:
+        exercisesModifiedRef.current || params.reviewGarmin === true,
       weightUnit,
       distanceUnit,
     });
 
+    if (params.reviewGarmin && preset.updated_at) {
+      payload.expected_updated_at = preset.updated_at;
+    }
     if (Object.keys(payload).length === 0) {
       navigation.goBack();
       return;

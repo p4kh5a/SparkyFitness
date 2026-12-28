@@ -184,7 +184,7 @@ describe('workoutPresetRepository superset_group', () => {
     );
     expect(sql).toContain('wp.name ILIKE $2');
     expect(sql).toContain('ORDER BY (wp.user_id = $1) DESC');
-    expect(params).toEqual([USER_ID, 'Push Day']);
+    expect(params).toEqual([USER_ID, 'Push Day', false]);
     expect(getClient).toHaveBeenCalledWith(USER_ID);
   });
 

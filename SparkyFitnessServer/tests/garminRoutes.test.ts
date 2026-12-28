@@ -653,7 +653,8 @@ describe('POST /integrations/garmin/push-strength-workout', () => {
     expect(pushPresetToGarmin).toHaveBeenCalledWith(
       'user-123',
       '12',
-      '2026-12-05'
+      '2026-12-05',
+      false
     );
   });
 

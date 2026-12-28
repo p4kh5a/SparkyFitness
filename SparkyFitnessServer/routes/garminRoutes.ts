@@ -1,3 +1,4 @@
+import { importGarminCatalogExercise } from '../services/garmin/garminCatalogImport.js';
 import { resolveMockDataOptions } from '../utils/mockDataOptions.js';
 import express from 'express';
 import { z } from 'zod';
@@ -78,6 +79,36 @@ router.post(
       );
     } catch {
       res.status(503).json({ error: 'Garmin exercise catalog unavailable.' });
+    }
+  }
+);
+
+router.post(
+  '/exercise-catalog/import',
+  authenticate,
+  requireSelfActor,
+  checkPermissionMiddleware('diary'),
+  async (req, res, next) => {
+    try {
+      const parsed = z
+        .object({
+          category: z.string().min(1).max(200),
+          exercise: z.string().min(1).max(200),
+        })
+        .safeParse(req.body);
+      if (!parsed.success)
+        return res.status(400).json({ error: 'Invalid Garmin exercise.' });
+      const catalog = await garminConnectService.fetchGarminExerciseCatalog();
+      const entry = catalog.exercises.find(
+        (row) =>
+          row.category === parsed.data.category &&
+          row.exercise === parsed.data.exercise
+      );
+      if (!entry)
+        return res.status(404).json({ error: 'Garmin exercise not found.' });
+      res.json({ id: await importGarminCatalogExercise(req.userId, entry) });
+    } catch (error) {
+      next(error);
     }
   }
 );
@@ -1048,7 +1079,18 @@ router.post(
           .status(400)
           .json({ error: 'Garmin Connect account not found for this user.' });
       }
-      const result = await pushPresetToGarmin(req.userId, presetId, date);
+      const updateOnly: unknown = req.body?.update_only;
+      if (updateOnly !== undefined && typeof updateOnly !== 'boolean') {
+        return res
+          .status(400)
+          .json({ error: 'update_only must be a boolean.' });
+      }
+      const result = await pushPresetToGarmin(
+        req.userId,
+        presetId,
+        date,
+        updateOnly === true
+      );
       if (result.status === 'not_found') {
         return res.status(404).json({ error: 'Workout not found.' });
       }

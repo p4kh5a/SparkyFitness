@@ -424,7 +424,7 @@ const WorkoutPresetsManager = () => {
                   <CalendarPlus className="mr-2 h-4 w-4" />
                   {t('workoutPresetsManager.logToDiary', 'Log to Diary')}
                 </DropdownMenuItem>
-                {garminLinked && !isActingOnBehalf && (
+                {garminLinked && !isActingOnBehalf && isOwned && (
                   <DropdownMenuItem
                     disabled={
                       isPushingToGarmin || preset.exercises.length === 0
@@ -438,6 +438,26 @@ const WorkoutPresetsManager = () => {
                   >
                     <Watch className="mr-2 h-4 w-4" />
                     {t('workoutPresetsManager.sendToGarmin', 'Send to Garmin')}
+                  </DropdownMenuItem>
+                )}
+                {garminLinked && !isActingOnBehalf && isOwned && (
+                  <DropdownMenuItem
+                    disabled={
+                      isPushingToGarmin || preset.exercises.length === 0
+                    }
+                    onClick={() =>
+                      pushPresetToGarmin({
+                        presetId: preset.id,
+                        date: todayInZone(timezone),
+                        updateOnly: true,
+                      })
+                    }
+                  >
+                    <Watch className="mr-2 h-4 w-4" />
+                    {t(
+                      'workoutPresetsManager.updateGarmin',
+                      'Update linked Garmin workout (no calendar change)'
+                    )}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem onClick={() => handleDuplicatePreset(preset)}>

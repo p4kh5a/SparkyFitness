@@ -204,7 +204,18 @@ def build_strength_workout(
     for exercise in exercises:
         sets = exercise.get("sets") or [{}]
         sparky_name = str(exercise.get("name") or "Exercise")
-        match = match_garmin_exercise(sparky_name)
+        native_id = exercise.get("native_id")
+        if native_id:
+            # Explicit native selections must match the pinned catalog exactly.
+            match = next(
+                (entry for entry in EXERCISES
+                 if entry["exercise"] and f"catalog:{entry['category']}:{entry['exercise']}" == native_id),
+                None,
+            )
+            if match is None:
+                raise ValueError(f"Native Garmin exercise no longer in catalog: {sparky_name}")
+        else:
+            match = match_garmin_exercise(sparky_name)
         if match is None:
             unmatched.append(sparky_name)
         category = match["category"] if match else FALLBACK_CATEGORY

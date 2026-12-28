@@ -252,6 +252,7 @@ export type RootStackParamList = {
         mode: 'edit-preset';
         preset: WorkoutPreset;
         returnKey: string;
+        reviewGarmin?: boolean;
         selectedExercise?: Exercise;
         selectionNonce?: number;
       };

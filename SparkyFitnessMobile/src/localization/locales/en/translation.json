@@ -14599,7 +14599,11 @@
     "sentHint": "{{name}} will reach your watch with its next sync, under Training → Workouts.",
     "sentUnmatched": "{{name}} will reach your watch with its next sync. Garmin has no exact match for: {{exercises}}. They are sent as generic steps with their names as notes.",
     "weekSentHint_one": "{{count}} workout is on your Garmin calendar and will reach your watch with its next sync.",
-    "weekSentHint_other": "{{count}} workouts are on your Garmin calendar and will reach your watch with its next sync."
+    "weekSentHint_other": "{{count}} workouts are on your Garmin calendar and will reach your watch with its next sync.",
+    "reviewPreset": "Review and update existing preset",
+    "reviewUnmatched": "Some exercises did not match; review them manually.",
+    "reviewFailed": "Could not prepare the linked preset for review.",
+    "updateLinked": "Update linked Garmin workout (no calendar change)"
   },
   "workoutSplits": {
     "card": {
@@ -15579,5 +15583,10 @@
     "default": "Use set rest times",
     "manual": "Until LAP button",
     "off": "No rest"
+  },
+  "garminCatalog": {
+    "title": "Garmin",
+    "unavailable": "Garmin catalog unavailable",
+    "importFailed": "Could not add Garmin exercise"
   }
 }
