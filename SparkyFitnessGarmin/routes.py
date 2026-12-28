@@ -37,6 +37,7 @@ from schemas import (
     PushRunWorkoutRequest,
     PushStrengthPlanRequest,
     PushStrengthWorkoutRequest,
+    UpdateLinkedStrengthWorkoutRequest,
 )
 from course_push import push_course
 from personal_api import (
@@ -51,6 +52,7 @@ from strength import build_strength_workout
 from workout_publish import (
     publish_workout,
     publish_workout_on_days,
+    update_linked_workout,
     track_active_workout_worker,
 )
 from workouts import build_running_workout
@@ -2678,6 +2680,42 @@ async def push_strength_workout(request_data: PushStrengthWorkoutRequest):
         return {
             "status": "success",
             **published,
+            "unmatched": unmatched,
+            "new_tokens": json.loads(garmin.client.dumps()),
+        }
+    except GarminConnectAuthenticationError as error:
+        raise HTTPException(status_code=401, detail=f"Garmin authentication failed: {error}")
+    except GarminConnectTooManyRequestsError as error:
+        raise HTTPException(status_code=429, detail=f"Garmin rate limit: {error}")
+    except GarminConnectConnectionError as error:
+        raise HTTPException(status_code=502, detail=f"Garmin connection error: {error}")
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail=str(error))
+
+
+@router.post("/workouts/update_linked_strength")
+async def update_linked_strength_workout(request_data: UpdateLinkedStrengthWorkoutRequest):
+    """Update a linked workout by ID, never creating or scheduling a workout."""
+    if not request_data.tokens:
+        raise HTTPException(status_code=400, detail="Missing tokens.")
+    try:
+        workout, unmatched = await asyncio.to_thread(
+            build_strength_workout,
+            request_data.name,
+            [exercise.model_dump() for exercise in request_data.exercises],
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    try:
+        garmin = Garmin(is_cn=IS_CN)
+        await safe_garmin_workout_call(garmin.login, request_data.tokens)
+        result = await update_linked_workout(
+            garmin, workout, request_data.workout_id, safe_garmin_workout_call,
+            lock_key=f"{request_data.user_id}:workout:{request_data.workout_id}",
+        )
+        return {
+            "status": "success",
+            **result,
             "unmatched": unmatched,
             "new_tokens": json.loads(garmin.client.dumps()),
         }

@@ -163,6 +163,14 @@ class PushStrengthWorkoutRequest(BaseModel):
     exercises: list[StrengthExercise] = Field(max_length=MAX_EXERCISES)
 
 
+class UpdateLinkedStrengthWorkoutRequest(BaseModel):
+    user_id: str
+    tokens: str
+    workout_id: int = Field(gt=0)
+    name: str = Field(max_length=255)
+    exercises: list[StrengthExercise] = Field(min_length=1, max_length=MAX_EXERCISES)
+
+
 class StrengthPlanItem(BaseModel):
     name: str = Field(max_length=255)
     dates: list[str] = Field(max_length=120)  # YYYY-MM-DD, every day to schedule it on
