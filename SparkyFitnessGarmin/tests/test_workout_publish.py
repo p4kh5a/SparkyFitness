@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workout_publish import publish_workout, publish_workout_on_days
+from workout_publish import publish_workout, publish_workout_on_days, update_linked_workout
 
 
 async def direct_call(fn, *args, **kwargs):
@@ -123,6 +123,33 @@ class PublishWorkoutTests(unittest.IsolatedAsyncioTestCase):
         garmin.upload_workout = lambda workout: {}
         with self.assertRaises(ValueError):
             await publish_workout(garmin, WORKOUT, "2026-12-06", direct_call)
+
+
+class LinkedWorkoutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_updates_linked_id_without_creating_or_scheduling(self):
+        garmin = FakeGarmin()
+        garmin.get_workout_by_id = lambda workout_id: {"workoutId": 7}
+        result = await update_linked_workout(garmin, WORKOUT, 7, direct_call, "user:7")
+        self.assertEqual(result["workout_id"], 7)
+        self.assertEqual(garmin.calls, [("update", 7, 7)])
+
+    async def test_missing_or_mismatched_target_fails_without_writes(self):
+        for existing in (None, {}, {"workoutId": 8}):
+            garmin = FakeGarmin()
+            garmin.get_workout_by_id = lambda workout_id: existing
+            with self.assertRaises(ValueError):
+                await update_linked_workout(garmin, WORKOUT, 7, direct_call, "user:7")
+            self.assertEqual(garmin.calls, [])
+
+    async def test_update_failure_does_not_create_copy(self):
+        garmin = FakeGarmin()
+        garmin.get_workout_by_id = lambda workout_id: {"workoutId": 7}
+        def fail(*args):
+            raise RuntimeError("network error")
+        garmin.update_workout = fail
+        with self.assertRaises(RuntimeError):
+            await update_linked_workout(garmin, WORKOUT, 7, direct_call, "user:7")
+        self.assertEqual(garmin.calls, [])
 
 
 class PublishOnDaysTests(unittest.IsolatedAsyncioTestCase):

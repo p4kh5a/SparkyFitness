@@ -154,6 +154,29 @@ async def _publish_workout_unlocked(
     }
 
 
+async def update_linked_workout(
+    garmin: Any,
+    workout: dict[str, Any],
+    workout_id: int | str,
+    call: AsyncGarminCall,
+    lock_key: str,
+) -> dict[str, Any]:
+    """Update a previously linked workout without scheduling or name lookup.
+
+    Missing or mismatched IDs fail closed: do not fall back to a name search
+    or upload a replacement, as that can overwrite or duplicate another plan.
+    The caller must pin the Garmin account before using its stored mapping.
+    """
+    if not workout_id or not lock_key:
+        raise ValueError("A linked workout id and account lock key are required.")
+    async with _workout_publish_lock(lock_key):
+        existing = await call(garmin.get_workout_by_id, workout_id)
+        if not isinstance(existing, dict) or str(existing.get("workoutId")) != str(workout_id):
+            raise ValueError("The linked Garmin workout was not found or has a different id.")
+        await call(garmin.update_workout, workout_id, {**workout, "workoutId": workout_id})
+        return {"workout_id": workout_id, "replaced": True}
+
+
 async def publish_workout(
     garmin: Any,
     workout: dict[str, Any],
