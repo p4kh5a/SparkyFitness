@@ -19,7 +19,11 @@ import {
   pushWorkoutPlanToGarmin,
   MAX_PLAN_WEEKS,
 } from '../services/garminWorkoutPushService.js';
-import { GARMIN_PERSONAL_PROVIDER_TYPE, isDayString } from '@workspace/shared';
+import {
+  GARMIN_PERSONAL_PROVIDER_TYPE,
+  garminExerciseMatchesRequestSchema,
+  isDayString,
+} from '@workspace/shared';
 import {
   getGarminSyncPhaseErrors,
   isGarminServiceUnreachable,
@@ -44,6 +48,40 @@ const garminIpRateLimiter = rateLimit({
 });
 router.use(garminIpRateLimiter);
 router.use(express.json());
+
+// The catalog is shared, read-only data, available without a Garmin account.
+router.get(
+  '/exercise-catalog',
+  authenticate,
+  checkPermissionMiddleware('diary'),
+  async (_req, res) => {
+    try {
+      res.json(await garminConnectService.fetchGarminExerciseCatalog());
+    } catch {
+      res.status(503).json({ error: 'Garmin exercise catalog unavailable.' });
+    }
+  }
+);
+
+router.post(
+  '/exercise-matches',
+  authenticate,
+  checkPermissionMiddleware('diary'),
+  async (req, res) => {
+    const parsed = garminExerciseMatchesRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid exercise names.' });
+    }
+    try {
+      res.json(
+        await garminConnectService.fetchGarminExerciseMatches(parsed.data.names)
+      );
+    } catch {
+      res.status(503).json({ error: 'Garmin exercise catalog unavailable.' });
+    }
+  }
+);
+
 
 interface GarminManualSyncResponse extends GarminSyncResult {
   failedPhases: string[];

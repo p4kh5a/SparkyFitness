@@ -21,7 +21,7 @@ import Toast from 'react-native-toast-message';
 import Button from '../components/ui/Button';
 import StatusView from '../components/StatusView';
 import { useCSSVariable } from 'uniwind';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Icon from '../components/Icon';
 import SafeImage from '../components/SafeImage';
 import SegmentedControl from '../components/SegmentedControl';
@@ -63,7 +63,14 @@ import {
   exerciseFromAlternative,
   externalItemFromAlternative,
 } from '../utils/exerciseReplace';
-import type { ExerciseAlternative } from '@workspace/shared';
+import {
+  garminMatchNames,
+  lookupGarminExerciseMatches,
+  garminExerciseMatchesResponseSchema,
+  type ExerciseAlternative,
+  type GarminExerciseMatch,
+} from '@workspace/shared';
+import { apiFetch } from '../services/api/apiClient';
 
 type ExerciseSearchScreenProps = RootStackScreenProps<'ExerciseSearch'>;
 
@@ -171,6 +178,59 @@ const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
     // explicit user selection, which keeps this from moving to a render-time derive.
     setSelectedProvider(providers[0].id);
   }, [providers, selectedProvider]);
+
+  const matchNames = garminMatchNames(
+    [...recentExercises, ...topExercises, ...searchResults, ...onlineSearchResults]
+      .map((item) => item.name)
+  );
+  const { data: garminMatches } = useQuery({
+    queryKey: ['garminExerciseMatches', profile?.id, matchNames],
+    queryFn: () =>
+      lookupGarminExerciseMatches(matchNames, async (names) =>
+        garminExerciseMatchesResponseSchema.parse(
+          await apiFetch({
+            endpoint: '/api/integrations/garmin/exercise-matches',
+            serviceName: 'Garmin API',
+            operation: 'check exercise catalog',
+            method: 'POST',
+            body: { names },
+          })
+        )
+      ),
+    enabled: isConnected && matchNames.length > 0,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const garminByName = useMemo(
+    () => new Map(garminMatches?.map((match) => [match.name, match])),
+    [garminMatches]
+  );
+  const renderGarminMatch = useCallback(
+    (match: GarminExerciseMatch | undefined) => {
+      if (!match) return null;
+      const label =
+        match.status === 'exact'
+          ? t('garminExerciseMatch.exact', { defaultValue: 'Garmin: Native' })
+          : match.status === 'normalized'
+            ? t('garminExerciseMatch.normalized', { defaultValue: 'Garmin: Name match' })
+            : match.status === 'generic'
+              ? t('garminExerciseMatch.generic', { defaultValue: 'Garmin: Generic' })
+              : match.status === 'ambiguous'
+                ? t('garminExerciseMatch.ambiguous', { defaultValue: 'Garmin: Ambiguous' })
+                : match.status === 'approximate'
+                  ? t('garminExerciseMatch.approximate', { defaultValue: 'Garmin: Approximate' })
+                  : t('garminExerciseMatch.unmatched', { defaultValue: 'Garmin: No match' });
+      return (
+        <Text className="text-sm mt-0.5 text-text-secondary">
+          {label}
+          {match.match && match.match.name !== match.name
+            ? ` · ${match.match.name}`
+            : ''}
+        </Text>
+      );
+    },
+    [t]
+  );
 
   // --- Selection handlers ---
 
@@ -332,6 +392,7 @@ const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
                 </Text>
                 <ShareStatusBadge status={status} />
               </View>
+              {renderGarminMatch(garminByName.get(item.name))}
               {item.category && (
                 <Text
                   className="text-sm mt-0.5"
@@ -360,6 +421,8 @@ const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
     [
       handleSelectExercise,
       handlePreviewExercise,
+      garminByName,
+      renderGarminMatch,
       isNavigationLocked,
       importingExerciseId,
       accentColor,
@@ -666,6 +729,7 @@ const ExerciseSearchScreen: React.FC<ExerciseSearchScreenProps> = ({
             <Text className="text-text-primary text-base font-medium">
               {item.name}
             </Text>
+            {renderGarminMatch(garminByName.get(item.name))}
             {item.category && (
               <Text className="text-text-secondary text-sm mt-0.5">
                 {item.category}

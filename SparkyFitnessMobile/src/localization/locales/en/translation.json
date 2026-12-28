@@ -15565,5 +15565,13 @@
     "stretchNow": "Stretch now · {{minutes}} min",
     "title": "For runners",
     "unavailable": "Connect to your server to add or start a routine."
+  },
+  "garminExerciseMatch": {
+    "exact": "Garmin: Native",
+    "normalized": "Garmin: Name match",
+    "generic": "Garmin: Generic",
+    "ambiguous": "Garmin: Ambiguous",
+    "approximate": "Garmin: Approximate",
+    "unmatched": "Garmin: No match"
   }
 }

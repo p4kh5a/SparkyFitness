@@ -15389,5 +15389,13 @@
       "templateNotFound": "That repeating plan was not found.",
       "generic": "The meal planner could not be changed."
     }
+  },
+  "garminExerciseMatch": {
+    "exact": "Garmin: Native",
+    "normalized": "Garmin: Name match",
+    "generic": "Garmin: Generic",
+    "ambiguous": "Garmin: Ambiguous",
+    "approximate": "Garmin: Approximate",
+    "unmatched": "Garmin: No match"
   }
 }

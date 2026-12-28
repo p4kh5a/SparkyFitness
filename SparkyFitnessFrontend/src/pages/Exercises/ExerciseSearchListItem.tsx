@@ -1,3 +1,4 @@
+import type { GarminExerciseMatch } from '@workspace/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EXERCISE_CATEGORY_META } from '@/constants/exercises';
@@ -28,6 +29,7 @@ interface ExerciseListItemProps {
   onAction: (exercise: Exercise) => void | Promise<void>;
   actionText: string;
   actionIcon?: ElementType;
+  garminMatch?: GarminExerciseMatch;
 }
 
 const SOURCE_BADGES: Record<string, { label: string; className: string }> = {
@@ -57,6 +59,7 @@ export const ExerciseSearchListItem = ({
   onAction,
   actionText,
   actionIcon: ActionIcon,
+  garminMatch,
 }: ExerciseListItemProps) => {
   const { t } = useTranslation();
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
@@ -149,6 +152,30 @@ export const ExerciseSearchListItem = ({
           <span className="font-semibold text-sm text-gray-800 dark:text-gray-100 leading-tight">
             {exercise.name}
           </span>
+          {garminMatch && (
+            <Badge
+              variant="outline"
+              className={
+                garminMatch.status === 'exact' ||
+                garminMatch.status === 'normalized'
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : 'text-muted-foreground'
+              }
+              title={garminMatch.match?.name}
+            >
+              {garminMatch.status === 'exact'
+                ? t('garminExerciseMatch.exact', 'Garmin: Native')
+                : garminMatch.status === 'normalized'
+                  ? t('garminExerciseMatch.normalized', 'Garmin: Name match')
+                  : garminMatch.status === 'generic'
+                    ? t('garminExerciseMatch.generic', 'Garmin: Generic')
+                    : garminMatch.status === 'ambiguous'
+                      ? t('garminExerciseMatch.ambiguous', 'Garmin: Ambiguous')
+                      : garminMatch.status === 'approximate'
+                        ? t('garminExerciseMatch.approximate', 'Garmin: Approximate')
+                        : t('garminExerciseMatch.unmatched', 'Garmin: No match')}
+            </Badge>
+          )}
           {sourceBadge && (
             <span
               className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${sourceBadge.className}`}

@@ -1,4 +1,11 @@
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiCall } from '@/api/api';
+import {
+  garminMatchNames,
+  lookupGarminExerciseMatches,
+  garminExerciseMatchesResponseSchema,
+} from '@workspace/shared';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -125,6 +132,29 @@ const ExerciseSearch = ({
     [exercises, ownershipFilter, user?.id]
   );
 
+  const matchNames = garminMatchNames(
+    [...exercises, ...recentExercises, ...topExercises].map((item) => item.name)
+  );
+  const { data: garminMatches } = useQuery({
+    queryKey: ['garminExerciseMatches', user?.id, matchNames],
+    queryFn: () =>
+      lookupGarminExerciseMatches(matchNames, async (names) =>
+        garminExerciseMatchesResponseSchema.parse(
+          await apiCall('/integrations/garmin/exercise-matches', {
+            method: 'POST',
+            body: JSON.stringify({ names }),
+          })
+        )
+      ),
+    enabled: Boolean(user?.id) && matchNames.length > 0,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+  const garminByName = useMemo(
+    () => new Map(garminMatches?.map((match) => [match.name, match])),
+    [garminMatches]
+  );
+
   const triggerSearch = () => {
     handleSearch(searchTerm);
     if (searchSource === 'external') setHasSearchedExternal(true);
@@ -139,6 +169,7 @@ const ExerciseSearch = ({
       <ExerciseSearchListItem
         key={`${type}-${exercise.id}`}
         exercise={exercise}
+        garminMatch={garminByName.get(exercise.name)}
         actionText={
           isAdd
             ? t('exercise.exerciseSearch.add', 'Add')

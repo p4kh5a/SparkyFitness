@@ -53,6 +53,8 @@ vi.mock('../integrations/garminconnect/garminConnectService.js', async () => {
   return {
     GarminLinkChangedError: actual.GarminLinkChangedError,
     default: {
+      fetchGarminExerciseCatalog: vi.fn(),
+      fetchGarminExerciseMatches: vi.fn(),
       pinGarminLinkSession: vi.fn(),
       garminLogin: vi.fn(),
       garminResumeLogin: vi.fn(),
@@ -851,5 +853,57 @@ describe('Garmin water push routes', () => {
     const res = await request(app).post('/integrations/garmin/water-push/run');
     expect(res.statusCode).toBe(409);
     expect(garminWaterPush.pushWater).not.toHaveBeenCalled();
+  });
+});
+
+describe('read-only Garmin exercise catalog', () => {
+  const root = '/integrations/garmin';
+  const catalogVersion = 'a'.repeat(64);
+
+  it('returns catalog matches without linking a Garmin account', async () => {
+    const reply = {
+      catalog_version: catalogVersion,
+      matches: [
+        {
+          name: 'Pull-up',
+          status: 'exact' as const,
+          match: { name: 'Pull-up', category: 'PULL_UP', exercise: 'PULL_UP' },
+        },
+      ],
+    };
+    vi.mocked(garminConnectService.fetchGarminExerciseMatches).mockResolvedValue(
+      reply
+    );
+    const res = await request(app)
+      .post(`${root}/exercise-matches`)
+      .send({ names: ['Pull-up'] });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(reply);
+    expect(garminConnectService.fetchGarminExerciseMatches).toHaveBeenCalledWith(
+      ['Pull-up']
+    );
+    expect(garminConnectService.garminLogin).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized batches and unauthorized access', async () => {
+    const invalid = await request(app)
+      .post(`${root}/exercise-matches`)
+      .send({ names: Array(101).fill('Pull-up') });
+    expect(invalid.status).toBe(400);
+    permissionState.allow = false;
+    const forbidden = await request(app).get(`${root}/exercise-catalog`);
+    expect(forbidden.status).toBe(403);
+    expect(garminConnectService.fetchGarminExerciseMatches).not.toHaveBeenCalled();
+    expect(garminConnectService.fetchGarminExerciseCatalog).not.toHaveBeenCalled();
+  });
+
+  it('reports an unavailable catalog, never a false unmatched result', async () => {
+    vi.mocked(garminConnectService.fetchGarminExerciseMatches).mockRejectedValue(
+      new Error('offline')
+    );
+    const res = await request(app)
+      .post(`${root}/exercise-matches`)
+      .send({ names: ['Pull-up'] });
+    expect(res.status).toBe(503);
   });
 });

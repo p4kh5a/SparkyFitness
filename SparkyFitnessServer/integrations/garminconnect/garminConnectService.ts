@@ -22,7 +22,12 @@ import {
   sealGarminMfaState,
   type GarminMfaState,
 } from './garminMfaState.js';
-import { addDays, GARMIN_PERSONAL_PROVIDER_TYPE } from '@workspace/shared';
+import {
+  addDays,
+  GARMIN_PERSONAL_PROVIDER_TYPE,
+  garminExerciseCatalogResponseSchema,
+  garminExerciseMatchesResponseSchema,
+} from '@workspace/shared';
 import { expandPersonalApiActivities } from './garminPersonalActivityFiles.js';
 import {
   clearGarminPersonalApiCredentials,
@@ -1597,6 +1602,24 @@ async function pushRunWeek(
   }
 }
 
+/** Read-only catalog requests never require or send a user's Garmin tokens. */
+async function fetchGarminExerciseCatalog() {
+  const response = await garminAxios.get(
+    `${GARMIN_MICROSERVICE_URL}/workouts/exercise_catalog`,
+    { timeout: 5000 }
+  );
+  return garminExerciseCatalogResponseSchema.parse(response.data);
+}
+
+async function fetchGarminExerciseMatches(names: string[]) {
+  const response = await garminAxios.post(
+    `${GARMIN_MICROSERVICE_URL}/workouts/exercise_matches`,
+    { names },
+    { timeout: 5000 }
+  );
+  return garminExerciseMatchesResponseSchema.parse(response.data);
+}
+
 /**
  * Uploads one strength workout to Garmin Connect and schedules it on `date`.
  * `unmatched` lists exercises Garmin's catalog had no name for.
@@ -1905,6 +1928,8 @@ export {
 };
 
 export default {
+  fetchGarminExerciseCatalog,
+  fetchGarminExerciseMatches,
   pinGarminLinkSession,
   garminLogin,
   garminResumeLogin,
