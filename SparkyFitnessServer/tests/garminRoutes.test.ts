@@ -871,17 +871,17 @@ describe('read-only Garmin exercise catalog', () => {
         },
       ],
     };
-    vi.mocked(garminConnectService.fetchGarminExerciseMatches).mockResolvedValue(
-      reply
-    );
+    vi.mocked(
+      garminConnectService.fetchGarminExerciseMatches
+    ).mockResolvedValue(reply);
     const res = await request(app)
       .post(`${root}/exercise-matches`)
       .send({ names: ['Pull-up'] });
     expect(res.status).toBe(200);
     expect(res.body).toEqual(reply);
-    expect(garminConnectService.fetchGarminExerciseMatches).toHaveBeenCalledWith(
-      ['Pull-up']
-    );
+    expect(
+      garminConnectService.fetchGarminExerciseMatches
+    ).toHaveBeenCalledWith(['Pull-up']);
     expect(garminConnectService.garminLogin).not.toHaveBeenCalled();
   });
 
@@ -893,14 +893,18 @@ describe('read-only Garmin exercise catalog', () => {
     permissionState.allow = false;
     const forbidden = await request(app).get(`${root}/exercise-catalog`);
     expect(forbidden.status).toBe(403);
-    expect(garminConnectService.fetchGarminExerciseMatches).not.toHaveBeenCalled();
-    expect(garminConnectService.fetchGarminExerciseCatalog).not.toHaveBeenCalled();
+    expect(
+      garminConnectService.fetchGarminExerciseMatches
+    ).not.toHaveBeenCalled();
+    expect(
+      garminConnectService.fetchGarminExerciseCatalog
+    ).not.toHaveBeenCalled();
   });
 
   it('reports an unavailable catalog, never a false unmatched result', async () => {
-    vi.mocked(garminConnectService.fetchGarminExerciseMatches).mockRejectedValue(
-      new Error('offline')
-    );
+    vi.mocked(
+      garminConnectService.fetchGarminExerciseMatches
+    ).mockRejectedValue(new Error('offline'));
     const res = await request(app)
       .post(`${root}/exercise-matches`)
       .send({ names: ['Pull-up'] });

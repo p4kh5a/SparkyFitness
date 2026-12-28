@@ -256,6 +256,33 @@ describe('ExerciseSearchScreen', () => {
   });
 
   describe('local rows', () => {
+    it('shows the Garmin catalog classification for an existing exercise', async () => {
+      const screen = renderScreen();
+      const names = [
+        localExercise.name,
+        wgerItem.name,
+        nutritionixItem.name,
+      ].sort();
+      await act(async () => {
+        queryClient.setQueryData(
+          ['garminExerciseMatches', 'user-1', names],
+          [
+            {
+              name: localExercise.name,
+              status: 'generic',
+              match: {
+                name: 'Bench Press',
+                category: 'BENCH_PRESS',
+                exercise: '',
+              },
+            },
+          ]
+        );
+      });
+      expect(await screen.findByText('Garmin: Generic')).toBeTruthy();
+      expect(screen.queryByText('Garmin: Native')).toBeNull();
+    });
+
     it('selects the exercise and goes back on row tap', () => {
       const screen = renderScreen();
 

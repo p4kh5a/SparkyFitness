@@ -82,7 +82,6 @@ router.post(
   }
 );
 
-
 interface GarminManualSyncResponse extends GarminSyncResult {
   failedPhases: string[];
   serviceUnreachable: boolean;

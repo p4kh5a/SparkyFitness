@@ -172,8 +172,14 @@ export const ExerciseSearchListItem = ({
                     : garminMatch.status === 'ambiguous'
                       ? t('garminExerciseMatch.ambiguous', 'Garmin: Ambiguous')
                       : garminMatch.status === 'approximate'
-                        ? t('garminExerciseMatch.approximate', 'Garmin: Approximate')
-                        : t('garminExerciseMatch.unmatched', 'Garmin: No match')}
+                        ? t(
+                            'garminExerciseMatch.approximate',
+                            'Garmin: Approximate'
+                          )
+                        : t(
+                            'garminExerciseMatch.unmatched',
+                            'Garmin: No match'
+                          )}
             </Badge>
           )}
           {sourceBadge && (

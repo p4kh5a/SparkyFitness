@@ -12,15 +12,18 @@ const matchResponse = (names: string[]): GarminExerciseMatchesResponse => ({
 
 describe('Garmin catalog lookups', () => {
   it('deduplicates, sorts and preserves the exact exported names', () => {
-    expect(garminMatchNames(['Pull-up', 'Pull-up', 'pull-up', '', 'x'.repeat(201)]))
-      .toEqual(['Pull-up', 'pull-up']);
+    expect(
+      garminMatchNames(['Pull-up', 'Pull-up', 'pull-up', '', 'x'.repeat(201)])
+    ).toEqual(['Pull-up', 'pull-up']);
   });
 
   it('requests bounded batches in deterministic order', async () => {
     const names = Array.from({ length: 205 }, (_, i) => `Exercise ${i}`);
     const fetch = vi.fn(async (batch: string[]) => matchResponse(batch));
     const matches = await lookupGarminExerciseMatches(names, fetch);
-    expect(fetch.mock.calls.map(([batch]) => batch.length)).toEqual([100, 100, 5]);
+    expect(fetch.mock.calls.map(([batch]) => batch.length)).toEqual([
+      100, 100, 5,
+    ]);
     expect(matches.map((match) => match.name)).toEqual(garminMatchNames(names));
   });
 
