@@ -98,3 +98,9 @@ run pull/up again. The new migrations only add nullable fields and indexes;
 they do not delete the diary. Do not run `down -v`. Keep the backup for a
 database recovery if one is needed; do not restore it merely to roll back
 images, as that would lose workouts recorded after it was made.
+
+### Optional Garmin workout details on Strava
+
+In the web app, Settings → External providers → Strava, choose **Connect with workout updates** and grant activity write permission. Existing read-only connections remain read-only. Choose **Disable workout updates** (or disconnect Strava) to stop future writes without interrupting the read-only import. To revoke the external OAuth grant itself, use Strava settings. Existing descriptions are not deleted on disable.
+
+During live Garmin or Strava sync, only existing Strava strength activities explicitly identified as recorded on Garmin are eligible. The start must match within 60 seconds and elapsed duration within 60 seconds or 5%; ambiguous cases are skipped. The app writes exercise names, completed logged sets, repetitions, kilograms and total volume into one marked description section, preserving other notes and custom titles. Generic titles can be replaced by the workout name. Owner edits of Garmin workout sessions also attempt a refresh after saving; if that attempt is skipped or fails, the next sync covering that day retries; delayed activities are retried on later syncs covering the same day. No new Strava activity is created. If older workouts are edited, explicitly sync their date range. Raw-data replay never writes to Strava. 401/403/429 errors stop further writes for that sync; reconnect or retry later as appropriate. Verify that Strava activity privacy is appropriate before opting in.

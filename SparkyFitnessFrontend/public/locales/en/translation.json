@@ -3907,6 +3907,10 @@
       "gPureAlcohol": "{{label}} ({{grams}}g pure alcohol)"
     },
     "providerCard": {
+      "stravaWorkoutUpdatesConsent": "Allow SparkyFitness to add exercise names, sets, reps and weights to existing Strava activities? These details follow the visibility of the Strava activity.",
+      "stravaEnableWorkoutUpdates": "Connect with workout updates",
+      "stravaDisableWorkoutUpdates": "Disable workout updates",
+      "stravaDisableWorkoutUpdatesError": "Could not disable Strava workout updates",
       "global": "Global",
       "private": "Private",
       "bulkImportReSync": "Bulk Import / Re-Sync",

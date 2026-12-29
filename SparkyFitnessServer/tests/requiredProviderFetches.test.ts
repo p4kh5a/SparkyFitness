@@ -1,3 +1,7 @@
+vi.mock('../services/stravaWorkoutEnrichment.js', () => ({
+  enrichAfterGarminSync: vi.fn(),
+  enrichStravaWorkouts: vi.fn(),
+}));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import stravaService from '../services/stravaService.js';
 import googleHealthService from '../services/googleHealthService.js';

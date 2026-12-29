@@ -320,7 +320,8 @@ describe('POST /integrations/garmin/sync', () => {
       '2026-06-01',
       '2026-06-07',
       undefined,
-      false
+      false,
+      true
     );
     expect(
       externalProviderRepository.updateProviderLastSync

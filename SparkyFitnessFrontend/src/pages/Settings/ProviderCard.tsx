@@ -46,6 +46,7 @@ import {
   useConnectDexcomMutation,
   useConnectPolarMutation,
   useConnectStravaMutation,
+  useDisableStravaWorkoutUpdatesMutation,
   useConnectWithingsMutation,
   useDisconnectFitbitMutation,
   useDisconnectGarminMutation,
@@ -223,6 +224,10 @@ export const ProviderCard = ({
     useConnectPolarMutation();
   const { mutate: handleConnectStrava, isPending: isConnectStravaPending } =
     useConnectStravaMutation();
+  const {
+    mutate: disableStravaUpdates,
+    isPending: disableStravaUpdatesPending,
+  } = useDisableStravaWorkoutUpdatesMutation();
   const { mutate: handleConnectWithings, isPending: isConnectWithingsPending } =
     useConnectWithingsMutation();
   const { mutate: handleConnectCoros, isPending: isConnectCorosPending } =
@@ -424,6 +429,7 @@ export const ProviderCard = ({
     isConnectGoogleHealthPending ||
     isConnectPolarPending ||
     isConnectStravaPending ||
+    disableStravaUpdatesPending ||
     isConnectWithingsPending ||
     isConnectCorosPending ||
     isDisconnectFitbitPending ||
@@ -604,7 +610,7 @@ export const ProviderCard = ({
         };
       case 'strava':
         return {
-          connect: () => handleConnectStrava(),
+          connect: () => handleConnectStrava(false),
           disconnect: () => handleDisconnectStrava(),
           sync: () => setIsSyncDialogOpen(true),
           lastSync: provider.strava_last_sync_at,
@@ -833,6 +839,45 @@ export const ProviderCard = ({
               {t('settings.providerCard.connect', 'Connect')}
             </Button>
           ) : null}
+
+          {!isAdminMode &&
+            provider.provider_type === 'strava' &&
+            provider.user_id === user?.id &&
+            (provider.strava_workout_updates_enabled ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loading}
+                onClick={() => disableStravaUpdates()}
+              >
+                {t(
+                  'settings.providerCard.stravaDisableWorkoutUpdates',
+                  'Disable workout updates'
+                )}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loading}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      t(
+                        'settings.providerCard.stravaWorkoutUpdatesConsent',
+                        'Allow SparkyFitness to add exercise names, sets, reps and weights to existing Strava activities? These details follow the visibility of the Strava activity.'
+                      )
+                    )
+                  )
+                    handleConnectStrava(true);
+                }}
+              >
+                {t(
+                  'settings.providerCard.stravaEnableWorkoutUpdates',
+                  'Connect with workout updates'
+                )}
+              </Button>
+            ))}
 
           {isAdminMode ||
           (!provider.is_public && provider.user_id === user?.id) ? (

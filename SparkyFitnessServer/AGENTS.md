@@ -23,6 +23,8 @@ If a task also touches `shared/`, the frontend, or the mobile app, read the rele
 
 ## Current Snapshot
 
+- Optional Strava workout updates: `services/stravaWorkoutEnrichment.ts` matches stored Garmin strength sessions to existing Strava activities after a live sync; only owner-consented write scopes; no new activities. See `../docker/CUSTOM_BUILDS.md`.
+
 - Fork Garmin catalog selection and linked preset publication: `services/garmin/garminCatalogImport.ts`, `models/garminPresetLinkRepository.ts`, `services/garminWorkoutPushService.ts`. Review preserves history; see `../docker/CUSTOM_BUILDS.md`.
 
 - A water container links to a food (#2115) or a saved meal (#2898), never both; `upsertWaterIntake` logs either, and `services/savedMealLogger.ts` is the one-press meal log shared with action tags.

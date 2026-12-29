@@ -1,3 +1,4 @@
+import { enrichAfterWorkoutEdit } from '../services/stravaWorkoutEnrichment.js';
 import express from 'express';
 import {
   importFitResponseSchema,
@@ -1000,6 +1001,14 @@ router.put(
         updateData
       );
       res.status(200).json(updatedEntry);
+      if (
+        updatedEntry?.source === 'garmin' &&
+        updatedEntry.exercise_preset_entry_id &&
+        (req.originalUserId || req.authenticatedUserId || req.userId) ===
+          req.userId
+      ) {
+        void enrichAfterWorkoutEdit(req.userId, updatedEntry.entry_date);
+      }
     } catch (error) {
       // @ts-expect-error TS(2571): Object is of type 'unknown'.
       if (error.message.startsWith('Forbidden')) {

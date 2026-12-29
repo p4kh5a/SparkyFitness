@@ -83,6 +83,7 @@ export interface ExternalDataProvider {
   zeppbridge_connect_status?: 'connected' | 'disconnected';
   strava_last_sync_at?: string | null;
   strava_token_expires?: string | null;
+  strava_workout_updates_enabled?: boolean;
   googlehealth_last_sync_at?: string | null;
   googlehealth_token_expires?: string | null;
   sort_order?: number;

@@ -1,3 +1,4 @@
+import { enrichStravaWorkouts } from './stravaWorkoutEnrichment.js';
 import { setMockDataContext } from '../utils/mockDataContext.js';
 import { log } from '../config/logging.js';
 import stravaIntegrationService from '../integrations/strava/stravaService.js';
@@ -24,7 +25,8 @@ async function syncStravaData(
   customStartDate = null,
   customEndDate = null,
   dataSource: string | null = null,
-  saveMockData = false
+  saveMockData = false,
+  allowEnrichment = true
 ) {
   let startDate, endDate;
   const tz = await loadUserTimezone(userId);
@@ -210,6 +212,27 @@ async function syncStravaData(
         athleteData,
         tz
       );
+    }
+    if (
+      allowEnrichment &&
+      !saveMockData &&
+      failedRequiredFetches.length === 0 &&
+      activities.length === Object.keys(detailedActivities).length
+    ) {
+      try {
+        await enrichStravaWorkouts(
+          String(userId),
+          accessToken,
+          startDate,
+          endDate,
+          detailedActivities
+        );
+      } catch {
+        log(
+          'warn',
+          '[stravaWorkoutEnrichment] Could not enrich workouts; retry on next sync.'
+        );
+      }
     }
     // 6. Update last_sync_at, unless a required fetch or an activity failed
     if (failedRequiredFetches.length === 0 && activitiesFailed === 0) {
