@@ -32,7 +32,6 @@ const pages = [
   ['Fitbit', FitbitCallback],
   ['Google Health', GoogleHealthCallback],
   ['Polar', PolarCallback],
-  ['Strava', StravaCallback],
 ] as const;
 
 describe('OAuth callback pages', () => {
@@ -64,6 +63,40 @@ describe('OAuth callback pages', () => {
       expect(mockLink).toHaveBeenCalledWith({
         code: 'abc',
         state: 'nonce.123',
+      });
+
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(mockNavigate).toHaveBeenCalledWith('/settings');
+    }
+  );
+
+  it.each([
+    null,
+    'read,activity:read_all',
+    'read,activity:read_all,activity:write',
+  ])(
+    'Strava submits the code, state and granted scope (%s) once when it re-renders',
+    async (scope) => {
+      const params = new URLSearchParams({ code: 'abc', state: 'nonce.123' });
+      if (scope !== null) params.set('scope', scope);
+      const route = [`/cb?${params.toString()}`];
+      const { rerender } = render(
+        <MemoryRouter initialEntries={route}>
+          <StravaCallback />
+        </MemoryRouter>
+      );
+      rerender(
+        <MemoryRouter initialEntries={route}>
+          <StravaCallback />
+        </MemoryRouter>
+      );
+      await waitFor(() => expect(mockLink).toHaveBeenCalledTimes(1));
+      expect(mockLink).toHaveBeenCalledWith({
+        code: 'abc',
+        state: 'nonce.123',
+        scope,
       });
 
       await act(async () => {
