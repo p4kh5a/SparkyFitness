@@ -1,13 +1,16 @@
 import { vi, beforeEach, describe, expect, it } from 'vitest';
 import axios from 'axios';
-import { getSystemClient } from '../db/poolManager.js';
+import { getClient, getSystemClient } from '../db/poolManager.js';
 import { encrypt, decrypt } from '../security/encryption.js';
 import stravaService from '../integrations/strava/stravaService.js';
 
 vi.mock('../config/logging.js', () => ({ log: vi.fn() }));
 vi.mock('../utils/diagnosticLogger.js', () => ({ logRawResponse: vi.fn() }));
 vi.mock('axios', () => ({ default: { post: vi.fn() } }));
-vi.mock('../db/poolManager.js', () => ({ getSystemClient: vi.fn() }));
+vi.mock('../db/poolManager.js', () => ({
+  getClient: vi.fn(),
+  getSystemClient: vi.fn(),
+}));
 vi.mock('../security/encryption.js', () => ({
   ENCRYPTION_KEY: 'test-key',
   encrypt: vi.fn(),
@@ -70,6 +73,49 @@ describe('Strava token refresh', () => {
     );
 
     expect(statements(client)).toEqual(['BEGIN', 'SELECT', 'COMMIT']);
+    expect(client.release).toHaveBeenCalled();
+  });
+});
+
+describe('Strava workout update consent', () => {
+  it('only requests write permission when explicitly selected', async () => {
+    const client = mockClient();
+    client.query.mockResolvedValue({
+      rows: [
+        {
+          id: 'id',
+          encrypted_app_id: 'enc',
+          app_id_iv: 'iv',
+          app_id_tag: 'tag',
+        },
+      ],
+      rowCount: 1,
+    });
+    const readOnly = new URL(
+      await stravaService.getAuthorizationUrl('user-1', 'https://test/callback')
+    );
+    const write = new URL(
+      await stravaService.getAuthorizationUrl(
+        'user-1',
+        'https://test/callback',
+        true
+      )
+    );
+    expect(readOnly.searchParams.get('scope')).not.toContain('activity:write');
+    expect(write.searchParams.get('scope')).toContain('activity:write');
+  });
+  it('disables local write consent and invalidates pending OAuth state without clearing tokens', async () => {
+    const client = mockClient();
+    vi.mocked(getClient).mockResolvedValue(client);
+    expect(await stravaService.disableWorkoutUpdates('user-1')).toEqual({
+      workoutUpdatesEnabled: false,
+    });
+    expect(getClient).toHaveBeenCalledWith('user-1', 'user-1');
+    const [sql, args] = client.query.mock.calls[0];
+    expect(sql).toContain("'activity:write'");
+    expect(sql).toContain('oauth_state = NULL');
+    expect(sql).not.toContain('encrypted_access_token');
+    expect(args).toEqual(['user-1']);
     expect(client.release).toHaveBeenCalled();
   });
 });
