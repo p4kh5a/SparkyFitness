@@ -2,19 +2,19 @@ name: Custom fork CI
 
 on:
   push:
-    branches: [integration/garmin-workflow, "integration/upstream-*"]
+    branches: ["integration/upstream-*", "integration/candidate-*"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: custom-ci-${{ github.ref }}
+  group: custom-release-candidate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   typescript:
-    if: github.repository == 'p4kh5a/SparkyFitness' && (github.ref == 'refs/heads/integration/garmin-workflow' || startsWith(github.ref, 'refs/heads/integration/upstream-'))
+    if: github.repository == 'p4kh5a/SparkyFitness' && (startsWith(github.ref, 'refs/heads/integration/upstream-') || startsWith(github.ref, 'refs/heads/integration/candidate-'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -48,10 +48,15 @@ jobs:
         working-directory: ${{ matrix.package }}
         env:
           NODE_ENV: test
-        run: pnpm run test:ci
+        run: |
+          if [ "${{ matrix.package }}" = SparkyFitnessServer ]; then
+            pnpm exec vitest run --coverage.enabled=false
+          else
+            pnpm exec jest --ci --maxWorkers=2 --coverage=false
+          fi
 
   garmin:
-    if: github.repository == 'p4kh5a/SparkyFitness' && (github.ref == 'refs/heads/integration/garmin-workflow' || startsWith(github.ref, 'refs/heads/integration/upstream-'))
+    if: github.repository == 'p4kh5a/SparkyFitness' && (startsWith(github.ref, 'refs/heads/integration/upstream-') || startsWith(github.ref, 'refs/heads/integration/candidate-'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -68,3 +73,122 @@ jobs:
           cache-dependency-path: SparkyFitnessGarmin/requirements.txt
       - run: pip install -r requirements.txt pytest httpx2
       - run: python -m pytest tests
+
+  # A release candidate must also prove database upgrades from the currently
+  # approved production schema, not just from the preceding CI-only commit.
+  database:
+    if: github.repository == 'p4kh5a/SparkyFitness' && (startsWith(github.ref, 'refs/heads/integration/upstream-') || startsWith(github.ref, 'refs/heads/integration/candidate-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: SparkyFitnessServer
+    services:
+      postgres:
+        image: postgres:18.3-alpine@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sparky_test
+        ports:
+          - "127.0.0.1:5432:5432"
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SPARKY_FITNESS_DB_HOST: 127.0.0.1
+      SPARKY_FITNESS_DB_PORT: "5432"
+      SPARKY_FITNESS_DB_NAME: sparky_test
+      SPARKY_FITNESS_DB_USER: postgres
+      SPARKY_FITNESS_DB_PASSWORD: postgres
+      SPARKY_FITNESS_APP_DB_USER: sparky_app
+      SPARKY_FITNESS_APP_DB_PASSWORD: sparky_app_pw
+      SPARKY_FITNESS_FRONTEND_URL: http://localhost:3004
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect database changes against production
+        id: database
+        working-directory: .
+        run: |
+          set -euo pipefail
+          base="$(git rev-parse refs/remotes/origin/integration/garmin-workflow)"
+          git merge-base --is-ancestor "$base" HEAD
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          if git diff --quiet "$base" HEAD -- SparkyFitnessServer/db SparkyFitnessServer/utils SparkyFitnessServer/tests SparkyFitnessServer/models SparkyFitnessServer/package.json shared package.json pnpm-lock.yaml pnpm-workspace.yaml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: steps.database.outputs.changed == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.database.outputs.changed == 'true'
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - if: steps.database.outputs.changed == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Fresh install and concurrent initialization
+        if: steps.database.outputs.changed == 'true'
+        run: |
+          pnpm run test:migrations &
+          first_pid=$!
+          pnpm run test:migrations &
+          second_pid=$!
+          migration_status=0
+          wait "$first_pid" || migration_status=1
+          wait "$second_pid" || migration_status=1
+          exit "$migration_status"
+      - name: Install PostgreSQL 18 client
+        if: steps.database.outputs.changed == 'true'
+        run: |
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+      - name: Database regression tests and RLS
+        if: steps.database.outputs.changed == 'true'
+        env:
+          REQUIRE_TEST_DB: "1"
+        run: |
+          pnpm run test:db
+          REQUIRE_RECOVERY_TEST_DB=1 pnpm run test:db tests/sleepImportFreshness.integration.test.ts
+          RUN_DATABASE_INITIALIZATION_TEST=1 pnpm run test:db tests/initializeDatabase.integration.test.ts
+      - name: Upgrade from production migrations
+        if: steps.database.outputs.changed == 'true'
+        env:
+          BASE_SHA: ${{ steps.database.outputs.base }}
+          SPARKY_FITNESS_DB_NAME: sparky_upgrade
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE sparky_upgrade'
+          rm -rf db/migrations db/rls_policies.sql
+          git checkout "$BASE_SHA" -- db/migrations db/rls_policies.sql utils/applyRlsPolicies.ts
+          pnpm run test:migrations
+          rm -rf db/migrations db/rls_policies.sql
+          git checkout HEAD -- db/migrations db/rls_policies.sql utils/applyRlsPolicies.ts
+          pnpm run test:migrations
+
+  docker:
+    needs: [typescript, garmin, database]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/custom-docker-build.yml
+
+  android:
+    needs: [typescript, garmin, database]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/custom-android-build.yml
+    secrets:
+      CUSTOM_ANDROID_KEYSTORE_BASE64: ${{ secrets.CUSTOM_ANDROID_KEYSTORE_BASE64 }}
+      CUSTOM_ANDROID_KEY_ALIAS: ${{ secrets.CUSTOM_ANDROID_KEY_ALIAS }}
+      CUSTOM_ANDROID_STORE_PASSWORD: ${{ secrets.CUSTOM_ANDROID_STORE_PASSWORD }}
+      CUSTOM_ANDROID_KEY_PASSWORD: ${{ secrets.CUSTOM_ANDROID_KEY_PASSWORD }}

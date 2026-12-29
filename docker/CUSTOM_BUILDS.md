@@ -1,14 +1,35 @@
 # Fork builds
 
-The `integration/garmin-workflow` branch in `p4kh5a/SparkyFitness` has three
-independent, push-triggered workflows: Custom fork CI, Custom fork Docker build,
-and Custom fork Android build. They do not run on the upstream main branch
-and never deploy to an existing server. Enable Actions on the fork if needed.
+Only ready-to-test commits on `integration/upstream-*` or
+`integration/candidate-*` trigger **Custom fork CI**. Full package validation,
+unit/regression tests (without duplicate coverage generation), Garmin tests and
+database migration checks run first. The same run calls Docker and Android build
+workflows only when every required validation job succeeds. Superseded candidate
+runs are cancelled. Use **Re-run failed jobs** instead of pushing empty commits
+when a transient failure occurs.
+
+The fork's `main` stays an exact upstream mirror. In the fork settings, disable
+all upstream workflows rather than modifying upstream workflow files. Keep only
+`custom-ci.yml`, `custom-docker-build.yml`, and `custom-android-build.yml`
+enabled. After an upstream sync, check for newly introduced workflows.
+
+An authorized maintainer can apply this repository-wide allowlist using GitHub CLI:
+
+```sh
+repo=p4kh5a/SparkyFitness
+gh workflow list --repo "$repo" --all --limit 1000 --json id,path,state \
+  --jq '.[] | select(.state == "active" and (.path | test("/custom-(ci|docker-build|android-build)\\.yml$") | not)) | .id' |
+while IFS= read -r id; do
+  gh workflow disable "$id" --repo "$repo" || exit 1
+done
+```
 
 Docker images for frontend, server and Garmin use a common full commit tag
-(`sha-<40-character SHA>`), not `latest`. Build jobs run independently of tests so
-a built image is **not** a release approval. Check every CI and build job for
-the same commit before using the images. The registry may require authentication.
+(`sha-<40-character SHA>`), not `latest`. Both amd64 and arm64 remain supported.
+Check every CI and build job for the same commit, then fast-forward
+`integration/garmin-workflow` to that exact approved commit. Promotion does not
+trigger a second build; none of these workflows deploys to an existing server.
+The registry may require authentication.
 
 For an existing installation with all three services, the optional
 `docker-compose.custom.yml` file overrides only the image names. Do not copy
@@ -25,7 +46,7 @@ Use the actual base compose filename. The override assumes the existing
 Garmin service is enabled and named `sparkyfitness-garmin`. Keep the override
 in place on subsequent compose commands until intentionally rolling back.
 
-The Android workflow builds a signed ARM64 phone APK (not a Play Store bundle).
+The Android workflow builds a signed ARM64 phone APK (not a Play Store bundle). The version code advances with the candidate CI run number in a higher reserved range for in-place updates.
 The signed APK and SHA-256 checksum are uploaded as a 30-day Actions artifact.
 
 - Without signing secrets, the isolated `com.sparkyapps.sparkyfitness.p4kh5a.preview`

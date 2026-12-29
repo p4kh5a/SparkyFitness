@@ -1,19 +1,17 @@
 name: Custom fork Docker build
 
 on:
-  push:
-    branches: [integration/garmin-workflow]
-  workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
 concurrency:
   group: custom-docker-${{ github.sha }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
-    if: github.repository == 'p4kh5a/SparkyFitness' && github.ref == 'refs/heads/integration/garmin-workflow'
+    if: github.repository == 'p4kh5a/SparkyFitness' && (startsWith(github.ref, 'refs/heads/integration/upstream-') || startsWith(github.ref, 'refs/heads/integration/candidate-'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

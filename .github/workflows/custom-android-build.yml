@@ -1,25 +1,31 @@
 name: Custom fork Android build
 
 on:
-  push:
-    branches: [integration/garmin-workflow]
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CUSTOM_ANDROID_KEYSTORE_BASE64:
+        required: false
+      CUSTOM_ANDROID_KEY_ALIAS:
+        required: false
+      CUSTOM_ANDROID_STORE_PASSWORD:
+        required: false
+      CUSTOM_ANDROID_KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
   group: custom-android-${{ github.sha }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
-    if: github.repository == 'p4kh5a/SparkyFitness' && github.ref == 'refs/heads/integration/garmin-workflow'
+    if: github.repository == 'p4kh5a/SparkyFitness' && (startsWith(github.ref, 'refs/heads/integration/upstream-') || startsWith(github.ref, 'refs/heads/integration/candidate-'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       APP_VARIANT: production
-      SPARKY_FORK_VERSION_CODE: ${{ github.run_number }}
       GRADLE_OPTS: '-Dorg.gradle.jvmargs="-Xmx6144m -XX:MaxMetaspaceSize=1024m" -Dorg.gradle.caching=true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +42,10 @@ jobs:
           node-version: "26"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Set Android version code
+        # The parent workflow has a different run-number sequence than the
+        # former standalone APK workflow. Reserve a higher range for upgrades.
+        run: echo "SPARKY_FORK_VERSION_CODE=$((1000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Select signing identity
         env:
           KEYSTORE_BASE64: ${{ secrets.CUSTOM_ANDROID_KEYSTORE_BASE64 }}
