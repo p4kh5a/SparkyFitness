@@ -691,7 +691,8 @@ router.post(
             startDate,
             endDate,
             dataSource,
-            saveMockData
+            saveMockData,
+            (req.originalUserId || req.authenticatedUserId || userId) === userId
           )
       );
       if (!started) {

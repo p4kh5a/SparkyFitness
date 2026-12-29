@@ -151,7 +151,7 @@ const AddExternalProviderForm = ({
     dexcom: () => handleConnectDexcom(),
     polar: (id) => handleConnectPolar(id),
     coros_mcp: (id) => handleConnectCoros(id),
-    strava: () => handleConnectStrava(),
+    strava: () => handleConnectStrava(false),
   };
   const handleAddProvider = async () => {
     if (!user) {

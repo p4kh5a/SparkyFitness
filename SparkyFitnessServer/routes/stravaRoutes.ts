@@ -33,7 +33,8 @@ router.get('/authorize', requireSelfActor, async (req, res) => {
         : `${process.env.SPARKY_FITNESS_FRONTEND_URL}/strava/callback`;
     const authUrl = await stravaIntegrationService.getAuthorizationUrl(
       userId,
-      redirectUri
+      redirectUri,
+      req.query.writeWorkouts === 'true'
     );
     res.json({ url: authUrl });
   } catch (error) {
@@ -54,7 +55,7 @@ router.get('/authorize', requireSelfActor, async (req, res) => {
 // switched context (the router-level diary guard above does not).
 router.post('/callback', requireSelfActor, async (req, res) => {
   try {
-    const { code, state } = req.body;
+    const { code, state, scope } = req.body;
     if (!code) {
       return res.status(400).json({ error: 'Authorization code is required.' });
     }
@@ -63,7 +64,8 @@ router.post('/callback', requireSelfActor, async (req, res) => {
     const result = await stravaIntegrationService.exchangeCodeForTokens(
       state,
       code,
-      actorUserId
+      actorUserId,
+      scope
     );
     res.json(result);
   } catch (error) {
@@ -111,7 +113,8 @@ router.post('/sync', async (req, res) => {
           startDate,
           endDate,
           dataSource,
-          saveMockData
+          saveMockData,
+          (req.originalUserId || req.authenticatedUserId || userId) === userId
         )
     );
     if (!started) {
@@ -145,6 +148,14 @@ router.post('/disconnect', async (req, res) => {
  * GET /status
  * Get Strava connection status
  */
+router.post('/workout-updates/disable', requireSelfActor, async (req, res) => {
+  try {
+    res.json(await stravaIntegrationService.disableWorkoutUpdates(req.userId));
+  } catch (error) {
+    log('error', '[stravaRoutes] Could not disable Strava workout updates.');
+    res.status(500).json({ error: publicErrorMessage(error) });
+  }
+});
 router.get('/status', async (req, res) => {
   try {
     const userId = req.userId;

@@ -2,7 +2,7 @@ name: Custom fork CI
 
 on:
   push:
-    branches: [integration/garmin-workflow]
+    branches: [integration/garmin-workflow, "integration/upstream-*"]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   typescript:
-    if: github.repository == 'p4kh5a/SparkyFitness' && github.ref == 'refs/heads/integration/garmin-workflow'
+    if: github.repository == 'p4kh5a/SparkyFitness' && (github.ref == 'refs/heads/integration/garmin-workflow' || startsWith(github.ref, 'refs/heads/integration/upstream-'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -51,7 +51,7 @@ jobs:
         run: pnpm run test:ci
 
   garmin:
-    if: github.repository == 'p4kh5a/SparkyFitness' && github.ref == 'refs/heads/integration/garmin-workflow'
+    if: github.repository == 'p4kh5a/SparkyFitness' && (github.ref == 'refs/heads/integration/garmin-workflow' || startsWith(github.ref, 'refs/heads/integration/upstream-'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

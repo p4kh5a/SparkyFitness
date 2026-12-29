@@ -533,10 +533,11 @@ export const fetchCorosStatus = async (providerId?: string) => {
   }
 };
 
-export const handleConnectStrava = async () => {
+export const handleConnectStrava = async (writeWorkouts?: boolean) => {
   try {
     const response = await apiCall(`/integrations/strava/authorize`, {
       method: 'GET',
+      params: { writeWorkouts: writeWorkouts ? 'true' : 'false' },
     });
     if (response && response.url) {
       window.location.href = response.url;
@@ -548,6 +549,9 @@ export const handleConnectStrava = async () => {
     throw error;
   }
 };
+
+export const disableStravaWorkoutUpdates = () =>
+  apiCall('/integrations/strava/workout-updates/disable', { method: 'POST' });
 
 export const handleDisconnectStrava = async () => {
   if (
@@ -702,6 +706,7 @@ export const fetchGarminStatus = async (): Promise<GarminStatusResponse> => {
 export interface OAuthStatusResponse {
   lastSyncAt: string;
   tokenExpiresAt: string;
+  workoutUpdatesEnabled?: boolean;
 }
 
 const fetchWithingsStatus = async (
@@ -968,6 +973,8 @@ export const getEnrichedProviders = async (): Promise<
               const status = await fetchStravaStatus();
               enriched.strava_last_sync_at = status.lastSyncAt;
               enriched.strava_token_expires = status.tokenExpiresAt;
+              enriched.strava_workout_updates_enabled =
+                status.workoutUpdatesEnabled;
             }
             break;
           }

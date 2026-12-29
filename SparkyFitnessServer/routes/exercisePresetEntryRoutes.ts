@@ -1,3 +1,4 @@
+import { enrichAfterWorkoutEdit } from '../services/stravaWorkoutEnrichment.js';
 import express from 'express';
 import { z } from 'zod';
 import {
@@ -270,6 +271,13 @@ router.put(
       );
       const response = presetSessionResponseSchema.parse(groupedWorkout);
       res.status(200).json(response);
+      if (
+        response.source === 'garmin' &&
+        (req.originalUserId || req.authenticatedUserId || req.userId) ===
+          req.userId
+      ) {
+        void enrichAfterWorkoutEdit(req.userId, response.entry_date);
+      }
     } catch (error) {
       log(
         'error',

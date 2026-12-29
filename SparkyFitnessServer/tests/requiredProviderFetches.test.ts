@@ -1,3 +1,7 @@
+vi.mock('../services/stravaWorkoutEnrichment.js', () => ({
+  enrichAfterGarminSync: vi.fn(),
+  enrichStravaWorkouts: vi.fn(),
+}));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import stravaService from '../services/stravaService.js';
 import googleHealthService from '../services/googleHealthService.js';
@@ -15,6 +19,9 @@ vi.mock('../utils/timezoneLoader.js', () => ({
 vi.mock('../utils/diagnosticLogger.js', () => ({
   loadRawBundle: vi.fn(),
   logRawResponse: vi.fn(),
+}));
+vi.mock('../services/importedWorkoutHeartRate.js', () => ({
+  attachHeartRateToImportedWorkouts: vi.fn().mockResolvedValue(0),
 }));
 vi.mock('../integrations/strava/stravaService.js');
 vi.mock('../integrations/strava/stravaDataProcessor.js');

@@ -1,3 +1,7 @@
+vi.mock('../services/stravaWorkoutEnrichment.js', () => ({
+  enrichAfterGarminSync: vi.fn(),
+  enrichStravaWorkouts: vi.fn(),
+}));
 import { vi, beforeEach, describe, it, expect } from 'vitest';
 
 vi.mock('../utils/timezoneLoader.js', () => ({

@@ -352,6 +352,11 @@ export interface ImportWorkoutProgramOptions {
   /** Replaces the plan's name. */
   planName?: string;
   activate: boolean;
+  /** Weekdays to train a sequential plan on, 0 = Sunday. */
+  trainingDays?: number[];
+  /** First and last day of the plan; from today and without an end if unset. */
+  startDate?: string;
+  endDate?: string | null;
   /**
    * When an exercise database exercise cannot be fetched, build it as a
    * custom exercise from the file's definition instead of failing. Off for
@@ -695,6 +700,11 @@ export async function importWorkoutProgram(
           is_active: options.activate,
           schedule_type: plan.scheduleType,
           entry_mode: plan.entryMode,
+          ...(options.trainingDays
+            ? { training_days: options.trainingDays }
+            : {}),
+          ...(options.startDate ? { start_date: options.startDate } : {}),
+          ...(options.endDate ? { end_date: options.endDate } : {}),
           assignments: plan.sessions.map((session, index) => ({
             day_of_week:
               plan.scheduleType === 'weekly'

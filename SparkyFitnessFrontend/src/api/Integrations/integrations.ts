@@ -6,6 +6,7 @@ interface IntegrationPayload {
   code: string;
   state: string | null;
   redirect_uri?: string;
+  scope?: string | null;
 }
 export const linkFitbitAccount = async (
   data: IntegrationPayload

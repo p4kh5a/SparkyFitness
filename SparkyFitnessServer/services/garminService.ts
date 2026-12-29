@@ -1,3 +1,4 @@
+import { enrichAfterGarminSync } from './stravaWorkoutEnrichment.js';
 import { setMockDataContext } from '../utils/mockDataContext.js';
 import { log } from '../config/logging.js';
 import garminConnectService from '../integrations/garminconnect/garminConnectService.js';
@@ -117,7 +118,8 @@ async function syncGarminData(
   customStartDate: string | null = null,
   customEndDate: string | null = null,
   dataSource?: string,
-  saveMockData?: boolean
+  saveMockData?: boolean,
+  allowStravaEnrichment = true
 ) {
   setMockDataContext({ dataSource, saveMockData });
   let startDate: string, endDate: string;
@@ -315,6 +317,14 @@ async function syncGarminData(
     };
   }
 
+  if (
+    allowStravaEnrichment &&
+    dataSource !== 'local' &&
+    !saveMockData &&
+    activityErrors.length === 0
+  ) {
+    await enrichAfterGarminSync(userId, startDate, endDate, tz);
+  }
   log('info', `[garminService] Full Garmin sync completed for user ${userId}.`);
   return results;
 }

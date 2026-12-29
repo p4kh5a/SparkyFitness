@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { getSystemClient } from '../../db/poolManager.js';
+import { getClient, getSystemClient } from '../../db/poolManager.js';
 import { encrypt, decrypt, ENCRYPTION_KEY } from '../../security/encryption.js';
 import { log } from '../../config/logging.js';
 import { logRawResponse } from '../../utils/diagnosticLogger.js';
@@ -10,7 +10,11 @@ const STRAVA_AUTH_BASE_URL = 'https://www.strava.com/oauth';
 /**
  * Construct the Strava authorization URL
  */
-async function getAuthorizationUrl(userId: string, redirectUri: string) {
+async function getAuthorizationUrl(
+  userId: string,
+  redirectUri: string,
+  writeWorkouts = false
+) {
   const client = await getSystemClient();
   try {
     // One statement issues the nonce and returns the credentials, so the
@@ -23,8 +27,10 @@ async function getAuthorizationUrl(userId: string, redirectUri: string) {
       app_id_tag,
       ENCRYPTION_KEY
     );
-    const scope = 'read,activity:read_all,profile:read_all';
-    return `${STRAVA_AUTH_BASE_URL}/authorize?client_id=${clientId}&response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&approval_prompt=auto&scope=${scope}&state=${state}`;
+    const scope =
+      'read,activity:read_all,profile:read_all' +
+      (writeWorkouts ? ',activity:write' : '');
+    return `${STRAVA_AUTH_BASE_URL}/authorize?client_id=${clientId}&response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&approval_prompt=force&scope=${scope}&state=${state}`;
   } finally {
     client.release();
   }
@@ -35,7 +41,8 @@ async function getAuthorizationUrl(userId: string, redirectUri: string) {
 async function exchangeCodeForTokens(
   state: unknown,
   code: string,
-  actorUserId: string
+  actorUserId: string,
+  grantedScope?: unknown
 ) {
   const client = await getSystemClient();
   try {
@@ -104,7 +111,19 @@ async function exchangeCodeForTokens(
       encryptedRefreshToken.encryptedText,
       encryptedRefreshToken.iv,
       encryptedRefreshToken.tag,
-      'read,activity:read_all,profile:read_all',
+      typeof grantedScope === 'string'
+        ? grantedScope
+            .split(',')
+            .filter((scope) =>
+              [
+                'read',
+                'activity:read_all',
+                'profile:read_all',
+                'activity:write',
+              ].includes(scope)
+            )
+            .join(',')
+        : 'read,activity:read_all,profile:read_all',
       tokenExpiresAt,
       externalUserId,
       providerRowId,
@@ -220,8 +239,7 @@ async function refreshAccessToken(userId: string) {
 /**
  * Ensure a valid access token is available
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function getValidAccessToken(userId: any) {
+async function getValidAccessToken(userId: string) {
   const client = await getSystemClient();
   try {
     const result = await client.query(
@@ -262,44 +280,75 @@ async function getValidAccessToken(userId: any) {
 /**
  * Get connection status
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function getStatus(userId: any) {
+async function getStatus(userId: string) {
   const client = await getSystemClient();
   try {
     const result = await client.query(
-      `SELECT is_active, last_sync_at, token_expires_at, external_user_id
+      `SELECT is_active, last_sync_at, token_expires_at, external_user_id, scope
        FROM external_data_providers
        WHERE user_id = $1 AND provider_type = 'strava'`,
       [userId]
     );
     if (result.rows.length === 0) {
-      return { connected: false, isActive: false };
+      return {
+        connected: false,
+        isActive: false,
+        workoutUpdatesEnabled: false,
+      };
     }
-    const { is_active, last_sync_at, token_expires_at, external_user_id } =
-      result.rows[0];
+    const {
+      is_active,
+      last_sync_at,
+      token_expires_at,
+      external_user_id,
+      scope,
+    } = result.rows[0];
     return {
       connected: !!external_user_id,
       isActive: is_active,
       lastSyncAt: last_sync_at,
       tokenExpiresAt: token_expires_at,
       externalUserId: external_user_id,
+      workoutUpdatesEnabled:
+        is_active === true &&
+        typeof scope === 'string' &&
+        scope.split(/[,\s]+/).includes('activity:write'),
     };
   } finally {
     client.release();
   }
 }
 /**
+ * Withdraw local consent immediately, without interrupting the read-only sync.
+ * Strava's own token permissions remain controlled in Strava settings.
+ */
+async function disableWorkoutUpdates(userId: string) {
+  const client = await getClient(userId, userId);
+  try {
+    await client.query(
+      `UPDATE external_data_providers SET scope = array_to_string(
+        array_remove(string_to_array(coalesce(scope, ''), ','), 'activity:write'), ','
+      ), updated_at = NOW(), oauth_state = NULL
+      WHERE user_id = $1 AND provider_type = 'strava'`,
+      [userId]
+    );
+    return { workoutUpdatesEnabled: false };
+  } finally {
+    client.release();
+  }
+}
+
+/**
  * Disconnect Strava
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function disconnectStrava(userId: any) {
+async function disconnectStrava(userId: string) {
   const client = await getSystemClient();
   try {
     await client.query(
       `UPDATE external_data_providers
        SET encrypted_access_token = NULL, access_token_iv = NULL, access_token_tag = NULL,
            encrypted_refresh_token = NULL, refresh_token_iv = NULL, refresh_token_tag = NULL,
-           token_expires_at = NULL, external_user_id = NULL, is_active = FALSE, updated_at = NOW()
+           token_expires_at = NULL, external_user_id = NULL, scope = NULL, is_active = FALSE, updated_at = NOW()
        WHERE user_id = $1 AND provider_type = 'strava'`,
       [userId]
     );
@@ -463,6 +512,7 @@ export default {
   getValidAccessToken,
   getStatus,
   disconnectStrava,
+  disableWorkoutUpdates,
   fetchAthleteActivities,
   fetchActivityById,
   fetchAthlete,

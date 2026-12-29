@@ -1,3 +1,7 @@
+vi.mock('../services/stravaWorkoutEnrichment.js', () => ({
+  enrichAfterGarminSync: vi.fn(),
+  enrichStravaWorkouts: vi.fn(),
+}));
 import { vi, afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { todayInZone, addDays } from '@workspace/shared';
 

@@ -44,7 +44,7 @@ const StravaCallback = () => {
       }
 
       try {
-        await linkStravaAccount({ code, state });
+        await linkStravaAccount({ code, state, scope: params.get('scope') });
         setMessage('Strava account successfully linked!');
       } catch (error: unknown) {
         console.error('Error processing Strava callback:', error);

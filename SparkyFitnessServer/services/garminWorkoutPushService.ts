@@ -140,6 +140,11 @@ export async function pushNextRunWorkoutToGarmin(
   const due = program?.enabled ? program.workouts[program.next_index] : null;
   if (!program || !due) return { status: 'no_workout' };
 
+  const activity = program.activity ?? programActivity(program.program_id);
+  // The Garmin push builds run and walk workouts only. A ride is not sent,
+  // never sent as a run.
+  if (activity === 'ride') return { status: 'no_workout' };
+
   const day = date ?? todayInZone(await loadUserTimezone(userId));
   const name = garminWorkoutName(
     program.name,
@@ -155,7 +160,7 @@ export async function pushNextRunWorkoutToGarmin(
   const workoutId = await garminConnectService.pushRunWorkout(userId, {
     name,
     date: day,
-    activity: program.activity ?? programActivity(program.program_id),
+    activity,
     indoor,
     steps,
   });
@@ -206,6 +211,8 @@ export async function pushRunProgramWeekToGarmin(
   if (!program?.enabled || program.next_index >= program.workouts.length) {
     return { status: 'no_workout' };
   }
+  const activity = program.activity ?? programActivity(program.program_id);
+  if (activity === 'ride') return { status: 'no_workout' };
   const today = todayInZone(await loadUserTimezone(userId));
   const wholeProgram = scope === 'program';
   const lastDay = addDays(today, WEEK_DAYS - 1);
@@ -243,7 +250,7 @@ export async function pushRunProgramWeekToGarmin(
           program.program_id
         ),
         date: run.day,
-        activity: program.activity ?? programActivity(program.program_id),
+        activity,
         indoor,
         steps: toGarminRunSteps(due.plan.steps, zone2),
       },

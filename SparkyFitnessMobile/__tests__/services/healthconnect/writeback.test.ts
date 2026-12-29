@@ -87,6 +87,7 @@ const foodEntry = {
 
 // Stateful preference store so saveHealthPreference writes are visible to a later
 // loadHealthPreference — this is what lets us verify the delete-previous behaviour.
+let mockScope = '';
 let store: Record<string, unknown> = {};
 const prefs = (initial: Record<string, unknown>) => {
   store = { ...initial };
@@ -347,7 +348,7 @@ describe('writebackPhase', () => {
 });
 
 describe('runWriteback (cursor)', () => {
-  const { saveLastWritebackTime } = jest.requireMock(
+  const { loadLastWritebackTime, saveLastWritebackTime } = jest.requireMock(
     '../../../src/services/storage'
   );
   const mockSaveCursor = saveLastWritebackTime as jest.Mock;
@@ -361,6 +362,487 @@ describe('runWriteback (cursor)', () => {
     prefs({ writebackNutritionEnabled: true });
     await runWriteback();
     expect(mockSaveCursor).toHaveBeenCalled();
+  });
+
+  it('holds the cursor on a failed retry preference read and still attempts the next day', async () => {
+    await AsyncStorage.clear();
+    const days = ['2021-05-01', '2021-05-02'];
+    for (const day of days) {
+      await AsyncStorage.setItem(
+        '@HealthConnect:writebackBodyWeightSig:' + day,
+        JSON.stringify('')
+      );
+    }
+    prefs({ writebackWeightEnabled: true });
+    mockGranted.mockResolvedValue([
+      { recordType: 'Weight', accessType: 'write' },
+    ]);
+    let reads = 0;
+    mockLoadPref.mockImplementation(async (key: string, mode?: string) => {
+      if (key === 'writebackWeightEnabled' && ++reads === 2) {
+        // Only strict preference reads distinguish a storage error from a missing switch.
+        if (mode === 'permission') throw new Error('storage unavailable');
+        return null;
+      }
+      return store[key] ?? null;
+    });
+    const range = fetchMeasurementsRange as jest.Mock;
+    range.mockResolvedValue([]);
+    try {
+      await runWriteback();
+      expect(mockSaveCursor).not.toHaveBeenCalled();
+      // Normal window, two recovery days and one final consent check.
+      expect(reads).toBe(4);
+      expect(
+        range.mock.calls.filter(([day]) => days.includes(day))
+      ).toHaveLength(1);
+      range.mockClear();
+      await runWriteback();
+      for (const day of days) expect(range).toHaveBeenCalledWith(day, day);
+      expect(mockSaveCursor).toHaveBeenCalledTimes(1);
+    } finally {
+      await AsyncStorage.clear();
+    }
+  });
+
+  it('keeps the original record when weight is turned off during a historical fetch', async () => {
+    const day = '2021-06-01';
+    mockScope = 'wb:owner:';
+    const sig = mockScope + 'writebackBodyWeightSig:' + day;
+    const ids = mockScope + 'writebackBodyWeightIds:' + day;
+    const real = jest.requireActual(
+      '../../../src/services/healthconnect/preferences'
+    );
+    await AsyncStorage.clear();
+    try {
+      mockLoadPref.mockImplementation(real.loadHealthPreference);
+      mockSavePref.mockImplementation(real.saveHealthPreference);
+      await real.saveHealthPreference(
+        mockScope + 'writebackWeightEnabled',
+        true
+      );
+      await real.saveHealthPreference(sig, '');
+      await real.saveHealthPreference(ids, ['original']);
+      mockGranted.mockResolvedValue([
+        { recordType: 'Weight', accessType: 'write' },
+      ]);
+      (fetchMeasurementsRange as jest.Mock).mockImplementation(
+        async (start: string) => {
+          if (start !== day) return [];
+          // The recovery worker already loaded the switch before this request.
+          await real.saveHealthPreference(
+            mockScope + 'writebackWeightEnabled',
+            false
+          );
+          return [{ entry_date: day, weight: 81 }];
+        }
+      );
+      await runWriteback();
+      expect(fetchMeasurementsRange).toHaveBeenCalledWith(day, day);
+      expect(mockDelete).not.toHaveBeenCalled();
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(await real.loadHealthPreference(sig)).toBe('');
+      expect(await real.loadHealthPreference(ids)).toEqual(['original']);
+      expect(mockSaveCursor).toHaveBeenCalledTimes(1);
+    } finally {
+      await AsyncStorage.clear();
+      mockScope = '';
+      prefs({});
+    }
+  });
+
+  it('keeps old weight pending without history access, then checks other apps before replacing it', async () => {
+    const previous = AppState.currentState;
+    const day = '2021-06-01';
+    mockScope = 'wb:owner:';
+    const sig = mockScope + 'writebackBodyWeightSig:' + day;
+    const ids = mockScope + 'writebackBodyWeightIds:' + day;
+    const real = jest.requireActual(
+      '../../../src/services/healthconnect/preferences'
+    );
+    const grants = [
+      { recordType: 'Weight', accessType: 'write' },
+      { recordType: 'Weight', accessType: 'read' },
+    ];
+    await AsyncStorage.clear();
+    try {
+      AppState.currentState = 'active';
+      mockLoadPref.mockImplementation(real.loadHealthPreference);
+      mockSavePref.mockImplementation(real.saveHealthPreference);
+      await real.saveHealthPreference(
+        mockScope + 'writebackWeightEnabled',
+        true
+      );
+      await real.saveHealthPreference(sig, '');
+      await real.saveHealthPreference(ids, ['original']);
+      mockGranted.mockResolvedValue(grants);
+      (fetchMeasurementsRange as jest.Mock).mockImplementation(
+        async (start: string) =>
+          start === day ? [{ entry_date: day, weight: 81 }] : []
+      );
+      await runWriteback();
+      expect(readRecords).not.toHaveBeenCalled();
+      expect(mockDelete).not.toHaveBeenCalled();
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(await real.loadHealthPreference(sig)).toBe('');
+      expect(await real.loadHealthPreference(ids)).toEqual(['original']);
+      expect(mockSaveCursor).toHaveBeenCalledTimes(1);
+      expect(warnings()).toEqual([
+        expect.stringContaining('history access unavailable'),
+      ]);
+
+      mockGranted.mockResolvedValue([
+        ...grants,
+        { recordType: 'ReadHealthDataHistory', accessType: 'read' },
+      ]);
+      (readRecords as jest.Mock).mockResolvedValueOnce({
+        records: [
+          {
+            time: day + 'T12:00:00Z',
+            zoneOffset: { totalSeconds: 0 },
+            weight: { inKilograms: 81 },
+            metadata: { dataOrigin: 'other.app' },
+          },
+        ],
+      });
+      await runWriteback();
+      expect(readRecords).toHaveBeenCalledTimes(1);
+      expect(mockDelete).toHaveBeenCalledWith('Weight', [], ['original']);
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(await real.loadHealthPreference(sig)).toBeTruthy();
+      expect(mockSaveCursor).toHaveBeenCalledTimes(2);
+    } finally {
+      AppState.currentState = previous;
+      await AsyncStorage.clear();
+      mockScope = '';
+      prefs({});
+    }
+  });
+
+  it('retries an interrupted weight replacement outside the capped window without replaying the diary', async () => {
+    await AsyncStorage.clear();
+    const day = '2021-06-01';
+    const key = `@HealthConnect:writebackBodyWeightSig:${day}`;
+    prefs({ writebackWeightEnabled: true, writebackNutritionEnabled: true });
+    mockGranted.mockResolvedValue([
+      { recordType: 'Weight', accessType: 'write' },
+      { recordType: 'Nutrition', accessType: 'write' },
+    ]);
+    const range = fetchMeasurementsRange as jest.Mock;
+    range.mockImplementation(async (start: string) =>
+      start === day ? [{ entry_date: day, weight: 80 }] : []
+    );
+    await AsyncStorage.setItem(key, JSON.stringify(''));
+    await runWriteback();
+    expect(range).toHaveBeenCalledWith(day, day);
+    expect(fetchDailySummary).not.toHaveBeenCalledWith(day);
+    expect(mockSaveCursor).toHaveBeenCalled();
+    await AsyncStorage.clear();
+  });
+
+  it.each([false, true])(
+    'retries the next interrupted day unless quota is exhausted (quota=%s)',
+    async (quota) => {
+      const dates = ['2021-06-01', '2021-06-02'];
+      await AsyncStorage.clear();
+      for (const date of dates) {
+        await AsyncStorage.setItem(
+          `@HealthConnect:writebackBodyWeightSig:${date}`,
+          JSON.stringify('')
+        );
+      }
+      prefs({ writebackWeightEnabled: true });
+      mockGranted.mockResolvedValue([
+        { recordType: 'Weight', accessType: 'write' },
+      ]);
+      (fetchMeasurementsRange as jest.Mock).mockImplementation(
+        async (start: string) =>
+          dates.includes(start) ? [{ entry_date: start, weight: 80 }] : []
+      );
+      const { isQuotaExceededError } = jest.requireMock(
+        '../../../src/services/healthconnect/index'
+      );
+      isQuotaExceededError.mockReturnValueOnce(quota);
+      mockInsert.mockRejectedValueOnce(new Error('native failure'));
+      try {
+        await runWriteback();
+        expect(mockInsert).toHaveBeenCalledTimes(quota ? 1 : 2);
+        expect(mockSaveCursor).not.toHaveBeenCalled();
+      } finally {
+        await AsyncStorage.clear();
+      }
+    }
+  );
+
+  it.each([false, true])(
+    'holds the cursor on an interrupted permission check and continues unless quota is exhausted (quota=%s)',
+    async (quota) => {
+      const first = '2021-05-01';
+      const second = '2021-05-02';
+      const key = (day: string) =>
+        '@HealthConnect:writebackBodyWeightSig:' + day;
+      await AsyncStorage.clear();
+      try {
+        for (const day of [first, second])
+          await AsyncStorage.setItem(key(day), JSON.stringify(''));
+        prefs({ writebackWeightEnabled: true });
+        const grant = [{ recordType: 'Weight', accessType: 'write' }];
+        mockGranted
+          .mockResolvedValue(grant)
+          .mockResolvedValueOnce(grant)
+          .mockRejectedValueOnce(new Error('lookup failed'));
+        const { isQuotaExceededError } = jest.requireMock(
+          '../../../src/services/healthconnect/index'
+        );
+        isQuotaExceededError.mockReturnValueOnce(quota);
+        const range = fetchMeasurementsRange as jest.Mock;
+        range.mockImplementation(async (start: string) =>
+          [first, second].includes(start)
+            ? [{ entry_date: start, weight: 80 }]
+            : []
+        );
+        await runWriteback();
+        expect(mockSaveCursor).not.toHaveBeenCalled();
+        expect(await AsyncStorage.getItem(key(first))).toBe(JSON.stringify(''));
+        expect(range).not.toHaveBeenCalledWith(first, first);
+        expect(mockInsert).toHaveBeenCalledTimes(quota ? 0 : 1);
+        await runWriteback();
+        expect(range).toHaveBeenCalledWith(first, first);
+        expect(mockSaveCursor).toHaveBeenCalledTimes(1);
+      } finally {
+        await AsyncStorage.clear();
+      }
+    }
+  );
+
+  it('distinguishes unknown grants from an explicit denial in the normal window', async () => {
+    prefs({ writebackWeightEnabled: true });
+    mockGranted
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce([]);
+    await runWriteback();
+    expect(mockSaveCursor).not.toHaveBeenCalled();
+    await runWriteback();
+    expect(mockSaveCursor).toHaveBeenCalledTimes(1);
+    expect(mockInsert).not.toHaveBeenCalled();
+  });
+
+  it.each([80, 81])(
+    'rechecks an older deferred edit at %i kg without replaying a reverted edit',
+    async (latest) => {
+      const previous = AppState.currentState;
+      const day = '2021-06-01';
+      const current = '2021-06-12';
+      const real = jest.requireActual(
+        '../../../src/services/healthconnect/preferences'
+      );
+      mockScope = 'wb:owner:';
+      const signature = mockScope + 'writebackBodyWeightSig:' + day;
+      let weight = 80;
+      const range = fetchMeasurementsRange as jest.Mock;
+      range.mockImplementation(async (start: string) =>
+        start === day ? [{ entry_date: day, weight }] : []
+      );
+      try {
+        await AsyncStorage.clear();
+        mockLoadPref.mockImplementation(real.loadHealthPreference);
+        mockSavePref.mockImplementation(real.saveHealthPreference);
+        await real.saveHealthPreference(
+          mockScope + 'writebackWeightEnabled',
+          true
+        );
+        mockGranted.mockResolvedValue([
+          { recordType: 'Weight', accessType: 'write' },
+          { recordType: 'Weight', accessType: 'read' },
+          { recordType: 'ReadHealthDataHistory', accessType: 'read' },
+        ]);
+        AppState.currentState = 'active';
+        await expect(writebackPhase([day])).resolves.toBe(true);
+        expect(mockInsert).toHaveBeenCalledTimes(1);
+        const original = await real.loadHealthPreference(signature);
+        weight = 81;
+        jest
+          .mocked(readRecords)
+          .mockRejectedValueOnce(new Error('read failed'));
+        await expect(writebackPhase([day])).resolves.toBe(false);
+        expect(await real.loadHealthPreference(signature)).not.toBe('');
+        expect(mockDelete).not.toHaveBeenCalled();
+        expect(mockInsert).toHaveBeenCalledTimes(1);
+
+        // Now outside the rolling window. A restricted background retry must
+        // keep the old signature available in case the user undoes the edit.
+        AppState.currentState = 'background';
+        await expect(writebackPhase([current])).resolves.toBe(false);
+        expect(mockDelete).not.toHaveBeenCalled();
+        AppState.currentState = 'active';
+        weight = latest;
+        await expect(writebackPhase([current])).resolves.toBe(true);
+        if (latest === 80) {
+          expect(await real.loadHealthPreference(signature)).toBe(original);
+          expect(mockDelete).not.toHaveBeenCalled();
+          expect(mockInsert).toHaveBeenCalledTimes(1);
+        } else {
+          expect(mockDelete).toHaveBeenCalledTimes(1);
+          expect(mockInsert).toHaveBeenCalledTimes(2);
+          expect(mockInsert.mock.calls[1][0][0].weight.value).toBe(81);
+        }
+        range.mockClear();
+        await expect(writebackPhase([current])).resolves.toBe(true);
+        expect(range).toHaveBeenCalledTimes(1);
+        expect(range).toHaveBeenCalledWith(current, current);
+      } finally {
+        AppState.currentState = previous;
+        mockScope = '';
+        await AsyncStorage.clear();
+        prefs({});
+      }
+    }
+  );
+
+  it('summarizes restricted reads once across the normal window and older retries', async () => {
+    const previous = AppState.currentState;
+    const current = '2023-06-01';
+    const older = ['2021-05-01', '2021-05-02'];
+    const real = jest.requireActual(
+      '../../../src/services/healthconnect/preferences'
+    );
+    mockScope = 'wb:owner:';
+    const signature = (day: string) =>
+      mockScope + 'writebackBodyWeightSig:' + day;
+    try {
+      await AsyncStorage.clear();
+      mockLoadPref.mockImplementation(real.loadHealthPreference);
+      mockSavePref.mockImplementation(real.saveHealthPreference);
+      await real.saveHealthPreference(
+        mockScope + 'writebackWeightEnabled',
+        true
+      );
+      for (const day of older)
+        await real.saveHealthPreference(signature(day), '');
+      mockGranted.mockResolvedValue([
+        { recordType: 'Weight', accessType: 'write' },
+        { recordType: 'Weight', accessType: 'read' },
+        { recordType: 'ReadHealthDataHistory', accessType: 'read' },
+      ]);
+      const range = fetchMeasurementsRange as jest.Mock;
+      range.mockImplementation(async (day: string) => [
+        { entry_date: day, weight: 80 },
+      ]);
+
+      AppState.currentState = 'background';
+      await expect(writebackPhase([current])).resolves.toBe(false);
+      expect(warnings()).toEqual([
+        expect.stringContaining('Deferred 3 exports across 3 days'),
+      ]);
+      expect(warnings()[0]).toContain(
+        'Interrupted body exports remain pending'
+      );
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(mockDelete).not.toHaveBeenCalled();
+      // A first export has no prior signature to defer. Interrupted writes stay pending.
+      expect(await real.loadHealthPreference(signature(current))).toBeNull();
+      for (const day of older)
+        expect(await real.loadHealthPreference(signature(day))).toBe('');
+
+      AppState.currentState = 'active';
+      await expect(writebackPhase([current])).resolves.toBe(true);
+      expect(mockInsert).toHaveBeenCalledTimes(3);
+      range.mockClear();
+      await expect(writebackPhase([current])).resolves.toBe(true);
+      expect(range).toHaveBeenCalledTimes(1);
+      expect(range).toHaveBeenCalledWith(current, current);
+      expect(mockInsert).toHaveBeenCalledTimes(3);
+      expect(warnings()).toHaveLength(1);
+    } finally {
+      AppState.currentState = previous;
+      mockScope = '';
+      await AsyncStorage.clear();
+      prefs({});
+    }
+  });
+
+  it('recovers a scoped replacement once and retires its marker across three syncs', async () => {
+    const day = '2021-06-01';
+    const range = fetchMeasurementsRange as jest.Mock;
+    const real = jest.requireActual(
+      '../../../src/services/healthconnect/preferences'
+    );
+    mockScope = 'wb:owner:';
+    try {
+      await AsyncStorage.clear();
+      mockLoadPref.mockImplementation(real.loadHealthPreference);
+      mockSavePref.mockImplementation(real.saveHealthPreference);
+      await real.saveHealthPreference(
+        mockScope + 'writebackWeightEnabled',
+        true
+      );
+      mockGranted.mockResolvedValue([
+        { recordType: 'Weight', accessType: 'write' },
+      ]);
+      range.mockImplementation(async (start: string) =>
+        start === day ? [{ entry_date: day, weight: 80 }] : []
+      );
+      mockInsert.mockRejectedValueOnce(new Error('quota'));
+      await expect(writebackPhase([day])).resolves.toBe(false);
+      await runWriteback();
+      expect(mockInsert).toHaveBeenCalledTimes(2);
+      range.mockClear();
+      await runWriteback();
+      expect(range).not.toHaveBeenCalledWith(day, day);
+      expect(mockInsert).toHaveBeenCalledTimes(2);
+    } finally {
+      mockScope = '';
+      await AsyncStorage.clear();
+      prefs({});
+    }
+  });
+
+  it('does not advance the cursor when a native body replacement fails', async () => {
+    prefs({ writebackWeightEnabled: true });
+    mockGranted.mockResolvedValue([
+      { recordType: 'Weight', accessType: 'write' },
+      { recordType: 'Nutrition', accessType: 'write' },
+    ]);
+    (fetchMeasurementsRange as jest.Mock).mockImplementationOnce(
+      async (start: string) => [{ entry_date: start, weight: 80 }]
+    );
+    mockInsert.mockRejectedValueOnce(new Error('write failed'));
+    await runWriteback();
+    expect(mockInsert).toHaveBeenCalled();
+    expect(mockSaveCursor).not.toHaveBeenCalled();
+  });
+
+  it('retries an older day after tracking fails without repeating successful writes', async () => {
+    // A June 5 cursor would exclude June 1 from the next rolling window.
+    prefs({ writebackNutritionEnabled: true });
+    const save = mockSavePref.getMockImplementation()!;
+    let fail = true;
+    mockSavePref.mockImplementation(async (key: string, value: unknown) => {
+      if (fail && key === 'writebackNutritionIds:2026-06-01') {
+        fail = false;
+        throw new Error('disk full');
+      }
+      await save(key, value);
+    });
+    jest.useFakeTimers({ now: new Date(2026, 5, 5, 14) });
+    try {
+      const last = new Date(2026, 5, 1, 14).toISOString();
+      loadLastWritebackTime
+        .mockResolvedValueOnce(last)
+        .mockResolvedValueOnce(last);
+      await runWriteback();
+      expect(mockSaveCursor).not.toHaveBeenCalled();
+      expect(mockInsert).toHaveBeenCalled();
+      expect(store['writebackNutritionSig:2026-06-01']).toBeFalsy();
+      expect(store['writebackNutritionSig:2026-06-02']).toBeTruthy();
+      mockInsert.mockClear();
+      await runWriteback();
+      expect(mockInsert).toHaveBeenCalledTimes(1);
+      expect(store['writebackNutritionSig:2026-06-01']).toBeTruthy();
+      expect(mockSaveCursor).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('holds the cursor when the body check-in read fails, so those dates retry', async () => {
@@ -560,224 +1042,58 @@ describe('runWriteback (cursor)', () => {
   });
 });
 
-describe('removeWrittenData (cleanup)', () => {
-  it('keeps exercise id lists when deleting written workouts fails', async () => {
+describe('removeWrittenData', () => {
+  const key = '@HealthConnect:writebackBodyWeightIds:2026-06-01';
+  beforeEach(async () => {
     await AsyncStorage.clear();
+    await AsyncStorage.setItem(key, JSON.stringify(['mine']));
     await AsyncStorage.setItem(
-      '@HealthConnect:writebackExerciseExerciseSessionIds:2026-06-01',
-      JSON.stringify(['sparky-exercise-individual-e1-session-1'])
-    );
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackExerciseSig:2026-06-01',
-      '"sig"'
-    );
-    mockDeleteByRange.mockImplementation((type: string) =>
-      type === 'ExerciseSession'
-        ? Promise.reject(new Error('quota'))
-        : Promise.resolve(undefined)
-    );
-
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: false });
-
-    const remaining = await AsyncStorage.getAllKeys();
-    expect(remaining).toContain(
-      '@HealthConnect:writebackExerciseExerciseSessionIds:2026-06-01'
-    );
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackExerciseSig:2026-06-01'
-    );
-    mockDeleteByRange.mockReset();
-    mockDeleteByRange.mockResolvedValue(undefined);
-  });
-
-  it('full purge: deletes all-time, clears all tracking, disables writeback', async () => {
-    await AsyncStorage.clear();
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackNutritionIds:2026-06-01',
-      JSON.stringify(['x'])
+      key.replace('06-01', '06-02'),
+      JSON.stringify(['tomorrow'])
     );
     await AsyncStorage.setItem(
-      '@HealthConnect:writebackHydrationSig:2026-06-15',
-      '"sig"'
-    );
-    await AsyncStorage.setItem('@HealthConnect:syncDuration', '"daily"'); // unrelated — must survive
-
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: true });
-
-    // All-time = "before now" per record type.
-    expect(mockDeleteByRange).toHaveBeenCalledWith(
-      'Nutrition',
-      expect.objectContaining({ operator: 'before' })
-    );
-    expect(mockDeleteByRange).toHaveBeenCalledWith(
-      'Hydration',
-      expect.objectContaining({ operator: 'before' })
-    );
-    // Body types are deleted only with their write permission (none granted here).
-    expect(mockDeleteByRange).not.toHaveBeenCalledWith(
-      'Weight',
-      expect.anything()
-    );
-
-    const remaining = await AsyncStorage.getAllKeys();
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackNutritionIds:2026-06-01'
-    );
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackHydrationSig:2026-06-15'
-    );
-    expect(remaining).toContain('@HealthConnect:syncDuration');
-
-    expect(mockSavePref).toHaveBeenCalledWith(
-      'writebackNutritionEnabled',
-      false
-    );
-    expect(mockSavePref).toHaveBeenCalledWith(
-      'writebackHydrationEnabled',
-      false
-    );
-  });
-
-  it('keeps body id lists when deleting that type fails, and clears only its signature', async () => {
-    await AsyncStorage.clear();
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackBodyWeightIds:2026-06-01',
-      JSON.stringify(['sparky-body-weight-2026-06-01-1'])
-    );
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackBodyWeightSig:2026-06-01',
-      '"sig"'
-    );
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackBodyBodyFatIds:2026-06-01',
-      JSON.stringify(['sparky-body-bodyFat-2026-06-01-1'])
+      key.replace(':writeback', ':someone-else:writeback'),
+      JSON.stringify(['theirs'])
     );
     mockGranted.mockResolvedValue([
       { recordType: 'Weight', accessType: 'write' },
-      { recordType: 'BodyFat', accessType: 'write' },
     ]);
-    mockDeleteByRange.mockImplementation((type: string) =>
-      type === 'Weight'
-        ? Promise.reject(new Error('denied'))
-        : Promise.resolve(undefined)
-    );
-
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: false });
-
-    const remaining = await AsyncStorage.getAllKeys();
-    // Weight failed: the next write still needs the ids to delete the survivor.
-    expect(remaining).toContain(
-      '@HealthConnect:writebackBodyWeightIds:2026-06-01'
-    );
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackBodyWeightSig:2026-06-01'
-    );
-    // BodyFat succeeded: both keys go.
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackBodyBodyFatIds:2026-06-01'
-    );
-    mockDeleteByRange.mockReset();
-    mockDeleteByRange.mockResolvedValue(undefined);
   });
-
-  it('keeps tracked ids of a body type whose write permission is gone, and reports it incomplete', async () => {
-    await AsyncStorage.clear();
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackBodyWeightIds:2026-06-01',
-      JSON.stringify(['sparky-body-weight-2026-06-01-1'])
-    );
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackBodyWeightSig:2026-06-01',
-      '"sig"'
-    );
-    // Height was never turned on: an empty list is not a record left behind.
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackBodyHeightIds:2026-06-01',
-      JSON.stringify([])
-    );
-    mockGranted.mockResolvedValue([]); // nothing may be deleted any more
-
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: false });
-    expect(mockDeleteByRange).not.toHaveBeenCalledWith(
-      'Weight',
-      expect.anything()
-    );
-
-    const remaining = await AsyncStorage.getAllKeys();
-    expect(remaining).toContain(
-      '@HealthConnect:writebackBodyWeightIds:2026-06-01'
-    );
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackBodyWeightSig:2026-06-01'
-    );
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackBodyHeightIds:2026-06-01'
-    );
-  });
-
-  it('deletes the body records (#2465) it has write access for', async () => {
-    mockGranted.mockResolvedValue([
-      { recordType: 'Weight', accessType: 'write' },
-      { recordType: 'BodyFat', accessType: 'read' },
-    ]);
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: true });
-    expect(mockDeleteByRange).toHaveBeenCalledWith(
-      'Weight',
-      expect.objectContaining({ operator: 'before' })
-    );
-    expect(mockDeleteByRange).not.toHaveBeenCalledWith(
-      'BodyFat',
-      expect.anything()
-    );
-  });
-
-  it('date range: deletes "between", clears only in-range tracking, keeps writeback on', async () => {
-    await AsyncStorage.clear();
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackNutritionIds:2026-06-10',
-      JSON.stringify(['in'])
-    );
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackNutritionIds:2026-06-20',
-      JSON.stringify(['out'])
-    );
-
-    const result = await removeWrittenData({
-      from: '2026-06-08',
-      to: '2026-06-12',
-    });
-    expect(result).toEqual({ ok: true });
-    expect(mockDeleteByRange).toHaveBeenCalledWith(
-      'Nutrition',
-      expect.objectContaining({ operator: 'between' })
-    );
-
-    const remaining = await AsyncStorage.getAllKeys();
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackNutritionIds:2026-06-10'
-    ); // in range → cleared
-    expect(remaining).toContain(
-      '@HealthConnect:writebackNutritionIds:2026-06-20'
-    ); // out of range → kept
+  it('limits removal to tracked IDs within the day range and leaves switches enabled', async () => {
+    expect(
+      await removeWrittenData({ from: '2026-06-01', to: '2026-06-01' })
+    ).toEqual({ ok: true });
+    expect(mockDelete).toHaveBeenCalledWith('Weight', [], ['mine']);
+    expect(mockDeleteByRange).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(key)).toBeNull();
+    expect(
+      await AsyncStorage.getItem(key.replace('06-01', '06-02'))
+    ).not.toBeNull();
+    expect(
+      await AsyncStorage.getItem(
+        key.replace(':writeback', ':someone-else:writeback')
+      )
+    ).not.toBeNull();
     expect(mockSavePref).not.toHaveBeenCalledWith(
-      'writebackNutritionEnabled',
+      'writebackWeightEnabled',
       false
-    ); // toggles untouched
+    );
   });
-
-  it('reports partial failure (ok=false) when a delete throws', async () => {
-    await AsyncStorage.clear();
-    mockDeleteByRange.mockRejectedValueOnce(new Error('permission revoked'));
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: false });
+  it('keeps failed IDs for retry, clears stale signatures and disables switches on full removal', async () => {
+    const sig = key.replace('Ids:', 'Sig:');
+    await AsyncStorage.setItem(sig, JSON.stringify('last'));
+    mockDelete.mockRejectedValueOnce(new Error('denied'));
+    expect(await removeWrittenData(null)).toEqual({ ok: false });
+    expect(await AsyncStorage.getItem(key)).not.toBeNull();
+    expect(await AsyncStorage.getItem(sig)).toBeNull();
+    expect(mockSavePref).toHaveBeenCalledWith('writebackWeightEnabled', false);
+  });
+  it('does not discard tracked records after write permission is revoked', async () => {
+    mockGranted.mockResolvedValue([]);
+    expect(await removeWrittenData(null)).toEqual({ ok: false });
+    expect(await AsyncStorage.getItem(key)).not.toBeNull();
   });
 });
-
 describe('estimated VO2 max write-back', () => {
   const estimate = {
     vo2Max: {
@@ -861,37 +1177,56 @@ describe('estimated VO2 max write-back', () => {
     );
     expect(mockInsert).toHaveBeenCalledTimes(1);
   });
+});
 
-  it('removal deletes the Vo2Max records it has write access for', async () => {
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: true });
-    expect(mockDeleteByRange).toHaveBeenCalledWith(
-      'Vo2Max',
-      expect.objectContaining({ operator: 'before' })
-    );
+jest.mock('../../../src/services/shared/writebackAccount', () => ({
+  ...jest.requireActual('../../../src/services/shared/writebackAccount'),
+  enqueueWriteback: (_skip: unknown, run: (arg: unknown) => unknown) =>
+    run({
+      key: (name: string) => mockScope + name,
+      current: () => true,
+      check: () => {},
+    }),
+}));
+
+describe('ownership across upgrades and interrupted writes', () => {
+  const day = '2026-06-01';
+  const ids = 'writebackNutritionIds:' + day;
+  const legacy = '@HealthConnect:' + ids;
+  it('leaves legacy IDs alone, still writes clean days and ignores empty lists', async () => {
+    prefs({ writebackNutritionEnabled: true });
+    await AsyncStorage.setItem(legacy, JSON.stringify(['legacy']));
+    try {
+      await writebackPhase([day, '2026-06-02']);
+      expect(mockInsert).toHaveBeenCalledTimes(1);
+      expect(store[ids]).toBeUndefined();
+      expect(store['writebackNutritionIds:2026-06-02']).toHaveLength(1);
+      await writebackPhase([day]);
+      expect(mockInsert).toHaveBeenCalledTimes(1);
+      expect(mockDelete).not.toHaveBeenCalled();
+      expect(await AsyncStorage.getItem(legacy)).toBe(
+        JSON.stringify(['legacy'])
+      );
+      await AsyncStorage.setItem(legacy, '[]');
+      await writebackPhase([day]);
+      expect(mockInsert).toHaveBeenCalledTimes(2);
+    } finally {
+      await AsyncStorage.removeItem(legacy);
+    }
   });
-
-  it('removal keeps tracked ids of a Vo2Max type whose write permission is gone', async () => {
-    await AsyncStorage.clear();
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackVo2MaxIds:2026-06-01',
-      JSON.stringify(['sparky-vo2-2026-06-01-1'])
-    );
-    await AsyncStorage.setItem(
-      '@HealthConnect:writebackVo2MaxSig:2026-06-01',
-      '"sig"'
-    );
-    mockGranted.mockResolvedValue([]);
-    const result = await removeWrittenData(null);
-    expect(result).toEqual({ ok: false });
-    expect(mockDeleteByRange).not.toHaveBeenCalledWith(
-      'Vo2Max',
-      expect.anything()
-    );
-    const remaining = await AsyncStorage.getAllKeys();
-    expect(remaining).toContain('@HealthConnect:writebackVo2MaxIds:2026-06-01');
-    expect(remaining).not.toContain(
-      '@HealthConnect:writebackVo2MaxSig:2026-06-01'
-    );
+  it('does not insert if reservation fails and keeps the marker after a lost native response', async () => {
+    prefs({ writebackNutritionEnabled: true });
+    mockSavePref
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('full'));
+    await writebackPhase([day]);
+    expect(mockInsert).not.toHaveBeenCalled();
+    mockInsert.mockRejectedValueOnce(new Error('lost reply'));
+    await writebackPhase([day]);
+    const reserved = mockInsert.mock.calls[0][0][0].metadata.clientRecordId;
+    expect(store[ids]).toEqual([reserved]);
+    expect(store['writebackNutritionSig:' + day]).toBe('');
+    await writebackPhase([day]);
+    expect(mockDelete).toHaveBeenCalledWith('Nutrition', [], [reserved]);
   });
 });

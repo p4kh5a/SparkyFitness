@@ -56,6 +56,7 @@ import {
   handleDisconnectGoogleHealth,
   handleManualSyncGoogleHealth,
   handleConnectStrava,
+  disableStravaWorkoutUpdates,
   handleDisconnectStrava,
   handleManualSyncStrava,
   handleDisconnectLiftosaur,
@@ -952,6 +953,25 @@ export const useManualSyncCorosMutation = () => {
 export const useConnectStravaMutation = () => {
   return useMutation({
     mutationFn: handleConnectStrava,
+  });
+};
+
+export const useDisableStravaWorkoutUpdatesMutation = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const { t } = useTranslation();
+  return useMutation({
+    mutationFn: disableStravaWorkoutUpdates,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: externalProviderKeys.all }),
+    onError: () =>
+      toast({
+        title: t(
+          'settings.providerCard.stravaDisableWorkoutUpdatesError',
+          'Could not disable Strava workout updates'
+        ),
+        variant: 'destructive',
+      }),
   });
 };
 
