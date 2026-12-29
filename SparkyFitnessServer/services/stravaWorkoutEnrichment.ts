@@ -101,9 +101,9 @@ export function buildStravaUpdate(
   const lines = [OPEN, title, 'Volume: ' + format(volume) + ' kg'];
   for (const set of workout.sets) {
     const details = [
-      set.reps != null && set.reps > 0 ? set.reps + ' reps' : '',
-      set.weight != null ? format(set.weight) + ' kg' : '',
-      set.duration != null && set.duration > 0 ? set.duration + ' s' : '',
+      set.reps !== null && set.reps > 0 ? set.reps + ' reps' : '',
+      set.weight !== null ? format(set.weight) + ' kg' : '',
+      set.duration !== null && set.duration > 0 ? set.duration + ' s' : '',
     ]
       .filter(Boolean)
       .join(' · ');
